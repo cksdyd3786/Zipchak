@@ -17,6 +17,8 @@ interface LayoutState {
   remove: (id: string) => void
   /** 새 가구 추가 후 선택 */
   add: (p: Placement) => void
+  /** 배치 가구 하나를 통째로 바꾼다 (M3-5 상품 적용). locked 무시 안 함 */
+  replace: (id: string, p: Placement) => void
 }
 
 const patch = (layout: FurnitureLayout, id: string, fn: (p: Placement) => Placement): FurnitureLayout => ({
@@ -44,5 +46,6 @@ export const useLayoutStore = create<LayoutState>((set) => ({
           }
         : s,
     ),
+  replace: (id, np) => set((s) => (s.layout ? { layout: patch(s.layout, id, () => np) } : s)),
   add: (p) => set((s) => (s.layout ? { layout: { ...s.layout, placements: [...s.layout.placements, p] }, selectedId: p.instanceId } : s)),
 }))
