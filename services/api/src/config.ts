@@ -10,6 +10,8 @@ export interface Config {
   publicWebUrl: string;
   /** 끝의 / 를 뺀 이 API 의 공개 주소 (qrPngUrl 앞부분). 없으면 요청의 Host 로 만든다 */
   publicApiUrl?: string;
+  /** 실시간 서버(C) → /internal/* 공유 비밀. 비어 있으면 /internal/* 은 항상 401 (M5-2) */
+  realtimeInternalToken?: string;
 }
 
 export const DEFAULTS = {
@@ -28,6 +30,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .filter(Boolean),
     engineUrl: parseUrl("ENGINE_URL", env.ENGINE_URL || DEFAULTS.ENGINE_URL).replace(/\/+$/, ""),
     publicWebUrl: parseUrl("PUBLIC_WEB_URL", env.PUBLIC_WEB_URL || DEFAULTS.PUBLIC_WEB_URL).replace(/\/+$/, ""),
+    ...(env.REALTIME_INTERNAL_TOKEN ? { realtimeInternalToken: env.REALTIME_INTERNAL_TOKEN } : {}),
     ...(env.PUBLIC_API_URL ? { publicApiUrl: parseUrl("PUBLIC_API_URL", env.PUBLIC_API_URL).replace(/\/+$/, "") } : {}),
   };
 }

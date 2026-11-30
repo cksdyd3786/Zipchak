@@ -12,13 +12,42 @@ export interface RoomData {
   [key: string]: unknown;
 }
 
+export interface Actor {
+  type: "user" | "guest" | "engine";
+  id: string;
+  displayName: string;
+}
+
+/** furniture-layout.schema.json properties.postits.items (M5-2) */
+export interface Postit {
+  postitId: string;
+  type: "guestbook" | "proposal";
+  proposal?: { furnitureInstanceId: string; suggestedPosition: { x: number; z: number }; suggestedRotationDeg: 0 | 90 | 180 | 270 } | null;
+  author: Actor;
+  text: string;
+  color: string;
+  anchor: Record<string, unknown>;
+  createdAt: string;
+  resolved: boolean;
+  [key: string]: unknown;
+}
+
+export interface Placement {
+  instanceId: string;
+  position: { x: number; z: number };
+  rotationDeg: number;
+  catalogItemId?: string | null;
+  [key: string]: unknown;
+}
+
 export interface FurnitureLayout {
   layoutId: string;
   roomId: string;
   version: number;
   kind: "ai_recommendation" | "user_saved";
-  createdBy: { type: "user" | "guest" | "engine"; id: string; displayName: string };
-  postits: unknown[];
+  createdBy: Actor;
+  placements: Placement[];
+  postits: Postit[];
   createdAt: string;
   updatedAt: string;
   [key: string]: unknown;

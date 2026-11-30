@@ -1,7 +1,7 @@
 // 방·배치안 저장소 (M0-2). 지금은 메모리 구현만 있다 — 서버를 다시 켜면 비워진다.
 // PostgreSQL(JSONB, Prisma) 구현은 같은 인터페이스로 바꿔 끼운다 (services/api/CLAUDE.md "구조").
 // 넣고 꺼낼 때 복사본을 돌려줘서, 라우트가 받은 객체를 고쳐도 저장된 값이 바뀌지 않게 한다.
-import type { FurnitureLayout, RoomData } from "./types.js";
+import type { FurnitureLayout, Postit, RoomData } from "./types.js";
 
 /** 초대 (M5-1). layoutId 는 만들 때의 최신 배치안으로 고정된다. 시간은 ISO 8601 UTC. */
 export interface Invite {
@@ -24,7 +24,13 @@ export interface Store {
   getLayout(layoutId: string): Promise<FurnitureLayout | undefined>;
   listLayoutsByRoom(roomId: string): Promise<FurnitureLayout[]>;
   /** expectedVersion 이 저장된 version 과 같을 때만 바꾼다. 다르면 { conflict: 저장된 version } */
+  // 저장소에 있는 postits 를 그대로 유지한다 (layout.postits 는 무시) — 포스트잇 추가와 서로 덮어쓰지 않게 (M5-2)
   updateLayout(layout: FurnitureLayout, expectedVersion: number): Promise<{ layout: FurnitureLayout } | { conflict: number }>;
+  /**
+   * 포스트잇 하나를 저장된 postits 끝에 붙이고 updatedAt 을 바꾼다. version 은 바꾸지 않는다 (M5-2).
+   * 없는 배치안이면 undefined. 검증은 호출하는 쪽이 한다.
+   */
+  appendPostit(layoutId: string, postit: Postit, updatedAt: string): Promise<FurnitureLayout | undefined>;
 
   createInvite(invite: Invite): Promise<Invite>;
   /** 만료 여부는 보지 않는다 — 판단은 호출하는 쪽(410) */
@@ -68,8 +74,17 @@ export class MemoryStore implements Store {
     const current = this.layouts.get(layout.layoutId);
     if (!current) throw new Error(`없는 배치안: ${layout.layoutId}`);
     if (current.version !== expectedVersion) return { conflict: current.version };
-    this.layouts.set(layout.layoutId, structuredClone(layout));
-    return { layout: structuredClone(layout) };
+    const next = { ...structuredClone(layout), postits: current.postits };
+    this.layouts.set(layout.layoutId, next);
+    return { layout: structuredClone(next) };
+  }
+
+  async appendPostit(layoutId: string, postit: Postit, updatedAt: string) {
+    const current = this.layouts.get(layoutId);
+    if (!current) return undefined;
+    const next = { ...current, postits: [...current.postits, structuredClone(postit)], updatedAt };
+    this.layouts.set(layoutId, next);
+    return structuredClone(next);
   }
 
   async createInvite(invite: Invite) {
