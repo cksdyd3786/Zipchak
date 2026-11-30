@@ -526,7 +526,7 @@ function RoomPostits({ room, layout, storageKey }: PostitRoomProps & { storageKe
                     <PostitMarker key={note.id} anchor={note.anchor} text={note.text} type={note.type} />
                   ))}
                   {anchor?.targetType === 'wall' && <PostitMarker anchor={anchor} />}
-                  {positionBlocked || (!destination && hoverDestination && previewBlocked) ? '가구가 벽에 걸쳐요. 방 안쪽을 눌러주세요.' : destination && (
+                                    {destination && !positionBlocked && (
                     <mesh
                       position={[mmToM(destination.x), 0.01, mmToM(destination.z)]}
                       rotation-x={-Math.PI / 2}
