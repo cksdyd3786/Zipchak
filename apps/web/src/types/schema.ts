@@ -102,5 +102,14 @@ export interface FurnitureLayout {
   roomId: string
   title: string
   placements: Placement[]
+  /** 엔진이 채우는 읽기 전용 영역 (필요한 필드만) */
+  analysis?: {
+    score: number
+    scoreBreakdown?: Record<string, number>
+    violations?: { code: string; instanceId: string; message: string }[]
+    reasons?: string[]
+    missingCategories?: string[]
+    [key: string]: unknown
+  } | null
   [key: string]: unknown
 }
