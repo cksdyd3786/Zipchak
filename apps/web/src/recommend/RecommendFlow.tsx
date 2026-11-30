@@ -4,6 +4,8 @@ import { fetchQuestions, recommendLayouts } from '../lib/api'
 import { LayoutEditor } from '../layout/LayoutEditor'
 import type { FurnitureLayout, RoomData } from '../types/schema'
 import type { Answers, Question } from './questions'
+import { WeightSliders } from './WeightSliders'
+import { weightsFromAnswers, type Weights } from './weights'
 
 const C = {
   page: { padding: 24, height: '100%', boxSizing: 'border-box', overflowY: 'auto', background: '#1e1f24', color: '#eee', fontFamily: 'sans-serif' },
@@ -48,6 +50,8 @@ export function RecommendFlow({ room }: { room: RoomData }) {
   const [picked, setPicked] = useState<FurnitureLayout | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  // M2-5: 슬라이더 가중치 (질문 답에서 시작)
+  const [weights, setWeights] = useState<Weights | null>(null)
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -59,16 +63,22 @@ export function RecommendFlow({ room }: { room: RoomData }) {
   // M3-6: 질문 화면에서 넣은 예산을 마켓까지 이어 준다
   const budgetDigits = budget.replace(/[^0-9]/g, '')
   const budgetWon = budgetDigits === '' ? null : Number(budgetDigits)
-  const submit = async () => {
+  const request = async (w: Weights) => {
     setLoading(true)
     setError('')
     try {
-      setLayouts(await recommendLayouts(room, { answers, budget: budgetWon }))
+      setLayouts(await recommendLayouts(room, { answers, budget: budgetWon, weights: w }))
     } catch (e) {
       setError((e as Error).message)
     } finally {
       setLoading(false)
     }
+  }
+  // 질문 화면 → 답으로 초기 가중치를 정하고 추천
+  const submit = () => {
+    const w = weightsFromAnswers(answers)
+    setWeights(w)
+    void request(w)
   }
 
   // 3단계: 고른 배치안을 M4-2 편집기로
@@ -92,6 +102,15 @@ export function RecommendFlow({ room }: { room: RoomData }) {
       <div style={C.page}>
         <button style={{ ...C.card, padding: '6px 12px' }} onClick={() => setLayouts(null)}>← 질문 다시 답하기</button>
         <h3>{room.name}에 맞는 배치안</h3>
+        {weights && (
+          <WeightSliders
+            value={weights}
+            initial={weightsFromAnswers(answers)}
+            onChange={setWeights}
+            onApply={() => void request(weights)}
+            loading={loading}
+          />
+        )}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16 }}>
           {layouts.map((l) => (
             <button key={l.layoutId} style={C.card} onClick={() => setPicked(l)}>

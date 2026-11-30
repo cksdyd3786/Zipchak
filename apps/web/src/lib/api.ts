@@ -2,6 +2,7 @@
 import { findViolations, type Violation } from '../layout/collision'
 import { mockRecommend } from '../recommend/mockRecommend'
 import { MOCK_QUESTIONS, type Answers, type Question } from '../recommend/questions'
+import type { Weights } from '../recommend/weights'
 import type { FurnitureLayout, MarketFurnitureItem, RoomData } from '../types/schema'
 
 const API_URL = import.meta.env.VITE_API_URL as string | undefined
@@ -58,7 +59,7 @@ export async function fetchQuestions(signal?: AbortSignal): Promise<Question[]> 
 /** POST /rooms/:roomId/recommend → 배치안 최대 3개 (M2-1). API가 없으면 웹 Mock 추천 */
 export async function recommendLayouts(
   room: RoomData,
-  body: { answers: Answers; budget?: number | null },
+  body: { answers: Answers; budget?: number | null; weights?: Weights },
   signal?: AbortSignal,
 ): Promise<FurnitureLayout[]> {
   if (API_URL) {
@@ -75,7 +76,7 @@ export async function recommendLayouts(
     }
   }
   await new Promise((r) => setTimeout(r, 300))
-  return mockRecommend(room, body.answers)
+  return mockRecommend(room, body.answers, new Date(), body.weights)
 }
 
 /** GET /catalog → MarketFurnitureItem[] (M3-1). API가 없으면 fixtures/catalog.json */

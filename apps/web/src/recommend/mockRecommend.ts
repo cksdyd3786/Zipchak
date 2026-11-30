@@ -5,6 +5,7 @@ import { fixtureRects, footprint, intersects, rectInsidePolygon, type Rect } fro
 import { doorSwingSectors } from '../scene/doorSwingGeometry'
 import type { Dimensions, FurnitureLayout, Placement, Point2, RoomData, RotationDeg } from '../types/schema'
 import type { Answers } from './questions'
+import { weightsFromAnswers, type Weights } from './weights'
 
 interface Item { category: string; dimensions: Dimensions }
 
@@ -85,7 +86,7 @@ function openingCenters(room: RoomData, type: 'door' | 'window'): Point2[] {
 }
 
 /** 가구 하나의 후보 위치 점수 (클수록 좋음) */
-function score(s: Strategy, item: Item, r: Rect, ctx: { doors: Point2[]; windows: Point2[]; placed: { cat: string; r: Rect }[]; touches: number; answers: Answers }) {
+function score(s: Strategy, item: Item, r: Rect, ctx: { doors: Point2[]; windows: Point2[]; placed: { cat: string; r: Rect }[]; touches: number; answers: Answers; w: Weights }) {
   const c = center(r)
   const nearest = (pts: Point2[]) => (pts.length ? Math.min(...pts.map((p) => dist(p, c))) : 0)
   const fromDoor = nearest(ctx.doors)
@@ -98,12 +99,12 @@ function score(s: Strategy, item: Item, r: Rect, ctx: { doors: Point2[]; windows
   let v = ctx.touches * 400
   switch (item.category) {
     case 'bed':
-      v += fromDoor * (s === 'cozy' ? 1.5 : 0.8)
+      v += fromDoor * (s === 'cozy' ? 1.5 : 0.8) * ctx.w.bedPlacement
       if (ctx.answers.sleepSensitivity === 'yes' || s === 'cozy') v += fromWindow * 0.6
       if (s === 'cozy') v += ctx.touches * 600
       break
     case 'desk':
-      v -= fromWindow * (s === 'work' ? 1.5 : 0.4)
+      v -= fromWindow * (s === 'work' ? 1.5 : 0.4) * ctx.w.daylight
       if (s === 'work') v += near('bed') * 0.8
       break
     case 'chair':
@@ -114,13 +115,15 @@ function score(s: Strategy, item: Item, r: Rect, ctx: { doors: Point2[]; windows
       v -= Math.abs(near('bed') - 1200) * 0.5
       break
     default:
-      v -= fromDoor * 0.3
+      v -= fromDoor * 0.3 * ctx.w.storageAccess
   }
-  if (s === 'open') v -= cluster * 0.6
+  if (s === 'open') v -= cluster * 0.6 * ctx.w.openness
   return v
 }
 
-function placeAll(room: RoomData, items: Item[], s: Strategy, answers: Answers) {
+function placeAll(room: RoomData, items: Item[], s: Strategy, answers: Answers, w: Weights) {
+  // 동선 가중치가 클수록 가구 사이를 더 띄운다 (1.0 → 100mm, 2.0 → 200mm)
+  const gap = Math.round(GAP * Math.max(0.5, w.circulation))
   const xs = room.floorPolygon.map((p) => p.x)
   const zs = room.floorPolygon.map((p) => p.z)
   const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs)
@@ -134,7 +137,7 @@ function placeAll(room: RoomData, items: Item[], s: Strategy, answers: Answers) 
     })),
     ...room.existingFurniture.map((f) => footprint(f.position.x, f.position.z, f.dimensions.width, f.dimensions.depth, f.rotationDeg)),
   ]
-  const ctx = { doors: openingCenters(room, 'door'), windows: openingCenters(room, 'window'), placed: [] as { cat: string; r: Rect }[], answers }
+  const ctx = { doors: openingCenters(room, 'door'), windows: openingCenters(room, 'window'), placed: [] as { cat: string; r: Rect }[], answers, w }
   const out: Placement[] = []
   const missing: string[] = []
 
@@ -145,7 +148,7 @@ function placeAll(room: RoomData, items: Item[], s: Strategy, answers: Answers) 
         for (let z = minZ; z <= maxZ; z += STEP) {
           const r = footprint(x, z, item.dimensions.width, item.dimensions.depth, rot)
           if (!rectInsidePolygon(r, room.floorPolygon)) continue
-          if (blocked.some((b) => intersects(r, b)) || ctx.placed.some((p) => intersects(grow(r, GAP), p.r))) continue
+          if (blocked.some((b) => intersects(r, b)) || ctx.placed.some((p) => intersects(grow(r, gap), p.r))) continue
           const touches = wallTouches(room, r)
           // 침대 외에는 등을 벽에 붙인다 (의자는 예외)
           if (item.category !== 'bed' && item.category !== 'chair' && item.category !== 'table' && !onWall(room, backEdge(r, rot))) continue
@@ -180,12 +183,24 @@ const REASON: Record<Strategy, string> = {
   open: '가구를 한쪽에 모아 가운데 공간을 넓게 비웠어요',
 }
 
-/** 배치안 3개 (작업 집중형·아늑한 침실형·넓은 공간형). 답에 맞는 것을 앞에 둔다 */
-export function mockRecommend(room: RoomData, answers: Answers, now = new Date()): FurnitureLayout[] {
-  const order: Strategy[] =
-    answers.deskHours === 'gt4' ? ['work', 'cozy', 'open']
-      : answers.guests === 'weekly' ? ['open', 'cozy', 'work']
-        : ['cozy', 'work', 'open']
+/** 전략별 가중치 합 → 클수록 앞에 (M2-5) */
+function strategyOrder(w: Weights): Strategy[] {
+  const affinity: Record<Strategy, number> = {
+    work: w.daylight + w.monitorGlare,
+    cozy: w.bedPlacement * 2,
+    open: w.openness * 2,
+  }
+  const tieBreak: Strategy[] = ['cozy', 'work', 'open']
+  return [...tieBreak].sort((a, b) => affinity[b] - affinity[a] || tieBreak.indexOf(a) - tieBreak.indexOf(b))
+}
+
+/**
+ * 배치안 3개 (작업 집중형·아늑한 침실형·넓은 공간형).
+ * weights(M2-5)가 없으면 답으로 정한 초기 가중치를 쓴다. 가중치가 큰 쪽 전략을 앞에 둔다.
+ */
+export function mockRecommend(room: RoomData, answers: Answers, now = new Date(), weights?: Weights): FurnitureLayout[] {
+  const w = weights ?? weightsFromAnswers(answers)
+  const order = strategyOrder(w)
   const items = itemsFor(answers)
   const t = now.toISOString()
   const existing: Placement[] = room.existingFurniture.map((f) => ({
@@ -193,7 +208,7 @@ export function mockRecommend(room: RoomData, answers: Answers, now = new Date()
     dimensions: f.dimensions, position: f.position, rotationDeg: f.rotationDeg, locked: !f.movable,
   }))
   return order.map((s, i) => {
-    const { placements, missing } = placeAll(room, items, s, answers)
+    const { placements, missing } = placeAll(room, items, s, answers, w)
     const score = Math.max(50, 88 - i * 4 - missing.length * 10)
     return {
       schemaVersion: '1.0',
