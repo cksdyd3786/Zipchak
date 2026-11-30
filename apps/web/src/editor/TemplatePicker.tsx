@@ -1,9 +1,9 @@
 // M1-3 원룸 템플릿 선택: GET /templates 카드 3종 → 선택하면 M1-2 편집기로
 import { useEffect, useState } from 'react'
 import { fetchTemplates } from '../lib/api'
-import { RoomScene } from '../scene/RoomScene'
 import type { RoomData } from '../types/schema'
 import { roomToForm } from './buildRoom'
+import { PolygonEditor } from './PolygonEditor'
 import { RoomEditor } from './RoomEditor'
 
 const PYEONG_M2 = 3.3058
@@ -76,20 +76,12 @@ export function TemplatePicker({ onUseRoom }: { onUseRoom?: (room: RoomData) => 
         </div>
       )
     }
+    // ㄱ자·다각형 방 → 꼭짓점 편집기 (M1-4)
     return (
-      <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-        <RoomScene key={picked.roomId} room={picked} />
-        <div style={{ position: 'absolute', left: 12, top: 12, padding: 12, borderRadius: 8, background: '#16171bdd', color: '#eee', fontFamily: 'sans-serif', fontSize: 13, maxWidth: 320 }}>
-          {back}
-          <div style={{ marginTop: 10, fontWeight: 700 }}>{picked.name}</div>
-          <div style={{ marginTop: 6, color: '#ffd166' }}>
-            ㄱ자·다각형 방은 치수 폼으로 편집할 수 없어요. 꼭짓점 편집은 준비 중이에요 (M1-4).
-          </div>
-          {onUseRoom && (
-            <button style={{ ...card, width: '100%', marginTop: 10, background: '#2f6fed', textAlign: 'center' }} onClick={() => onUseRoom(picked)}>
-              🪑 이 방 그대로 가구 배치 →
-            </button>
-          )}
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <div style={{ padding: 8, background: '#16171b' }}>{back}</div>
+        <div style={{ flex: 1, minHeight: 0 }}>
+          <PolygonEditor key={picked.roomId} initialRoom={picked} onUseRoom={onUseRoom} />
         </div>
       </div>
     )
@@ -111,7 +103,7 @@ export function TemplatePicker({ onUseRoom }: { onUseRoom?: (room: RoomData) => 
               <div style={{ color: '#aaa', fontSize: 13, marginTop: 4 }}>
                 약 {(m2 / PYEONG_M2).toFixed(1)}평 · {m2.toFixed(1)}m² · 천장 {t.ceilingHeight}mm
               </div>
-              {!roomToForm(t) && <div style={{ color: '#ffd166', fontSize: 12, marginTop: 4 }}>ㄱ자 방 (보기·가구 배치만)</div>}
+              {!roomToForm(t) && <div style={{ color: '#ffd166', fontSize: 12, marginTop: 4 }}>ㄱ자 방 · 꼭짓점 편집</div>}
             </button>
           )
         })}
