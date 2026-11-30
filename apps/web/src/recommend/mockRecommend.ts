@@ -32,6 +32,9 @@ const TITLE: Record<Strategy, string> = { work: '작업 집중형', cozy: '아�
 
 const ROTS: RotationDeg[] = [0, 90, 180, 270]
 const STEP = 100
+/** 가구끼리 띄울 간격 (mm). 실제 상품이 자리보다 조금 커도 들어가게 (M3-5) */
+const GAP = 100
+const grow = (r: Rect, g: number): Rect => ({ minX: r.minX - g, minZ: r.minZ - g, maxX: r.maxX + g, maxZ: r.maxZ + g })
 
 /** 회전별 가구 뒷면(정면의 반대) 모서리. 회전 0 정면 = +Z → 뒷면 = minZ */
 function backEdge(r: Rect, rot: RotationDeg) {
@@ -142,7 +145,7 @@ function placeAll(room: RoomData, items: Item[], s: Strategy, answers: Answers) 
         for (let z = minZ; z <= maxZ; z += STEP) {
           const r = footprint(x, z, item.dimensions.width, item.dimensions.depth, rot)
           if (!rectInsidePolygon(r, room.floorPolygon)) continue
-          if (blocked.some((b) => intersects(r, b)) || ctx.placed.some((p) => intersects(r, p.r))) continue
+          if (blocked.some((b) => intersects(r, b)) || ctx.placed.some((p) => intersects(grow(r, GAP), p.r))) continue
           const touches = wallTouches(room, r)
           // 침대 외에는 등을 벽에 붙인다 (의자는 예외)
           if (item.category !== 'bed' && item.category !== 'chair' && item.category !== 'table' && !onWall(room, backEdge(r, rot))) continue

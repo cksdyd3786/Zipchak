@@ -13,19 +13,37 @@ function frontDir(rot: number) {
   return [{ x: 0, z: 1 }, { x: 1, z: 0 }, { x: 0, z: -1 }, { x: -1, z: 0 }][(rot / 90) % 4]
 }
 
-/** 슬롯 자리에 상품을 넣은 배치. 뒷면(벽 쪽) 위치는 그대로, 폭 방향 중심도 그대로 */
-export function placeInSlot(slot: Placement, item: MarketFurnitureItem): Placement {
+export type Anchor = -1 | 0 | 1
+
+/**
+ * 슬롯 자리에 상품을 넣은 배치.
+ * depthAnchor: −1 = 뒷면 고정(벽 쪽, 기본), 1 = 앞면 고정, 0 = 가운데
+ * widthAnchor: −1 = 왼쪽 면 고정, 1 = 오른쪽 면 고정, 0 = 가운데(기본) — 가구 정면에 서서 볼 때
+ */
+export function placeInSlot(slot: Placement, item: MarketFurnitureItem, depthAnchor: Anchor = -1, widthAnchor: Anchor = 0): Placement {
   const f = frontDir(slot.rotationDeg)
-  const shift = (item.dimensions.depth - slot.dimensions.depth) / 2
+  const left = { x: -f.z, z: f.x }
+  // 뒷면 고정이면 늘어난 깊이만큼 앞(+f)으로, 앞면 고정이면 뒤로 반만큼 이동
+  const dShift = (-depthAnchor * (item.dimensions.depth - slot.dimensions.depth)) / 2
+  // 왼쪽 면 고정이면 늘어난 폭만큼 오른쪽(−left)으로
+  const wShift = (-widthAnchor * (item.dimensions.width - slot.dimensions.width)) / 2
   return {
     ...slot,
     source: 'catalog',
     catalogItemId: item.itemId,
     category: item.category,
     dimensions: item.dimensions,
-    position: { x: Math.round(slot.position.x + f.x * shift), z: Math.round(slot.position.z + f.z * shift) },
+    position: {
+      x: Math.round(slot.position.x + f.x * dShift + left.x * wShift),
+      z: Math.round(slot.position.z + f.z * dShift + left.z * wShift),
+    },
   }
 }
+
+/** 시도 순서: 뒷면 벽 붙이기 우선, 폭은 가운데 → 양옆 */
+const ANCHORS: [Anchor, Anchor][] = [
+  [-1, 0], [-1, -1], [-1, 1], [1, 0], [1, -1], [1, 1], [0, 0], [0, -1], [0, 1],
+]
 
 const rectOf = (p: Placement) => footprint(p.position.x, p.position.z, p.dimensions.width, p.dimensions.depth, p.rotationDeg)
 
@@ -67,9 +85,14 @@ export function fitsForSlot(room: RoomData, layout: FurnitureLayout, slot: Place
   return catalog
     .filter((it) => it.category === slot.category && it.status === 'available')
     .flatMap((item) => {
-      const placement = placeInSlot(slot, item)
-      if (findViolations(room, [...others, placement]).some((v) => v.instanceId === slot.instanceId)) return []
-      return [{ item, placement, margin: sideMargins(room, others, placement) }]
+      // 벽에 붙이는 방향을 바꿔 가며 처음으로 충돌 없는 자리를 쓴다
+      for (const [d, w] of ANCHORS) {
+        const placement = placeInSlot(slot, item, d, w)
+        if (!findViolations(room, [...others, placement]).some((v) => v.instanceId === slot.instanceId)) {
+          return [{ item, placement, margin: sideMargins(room, others, placement) }]
+        }
+      }
+      return []
     })
     .sort((a, b) => Math.min(b.margin.left, b.margin.right) - Math.min(a.margin.left, a.margin.right) || a.item.price.amount - b.item.price.amount)
 }
@@ -78,4 +101,23 @@ export function fitsForSlot(room: RoomData, layout: FurnitureLayout, slot: Place
 export function totalPrice(layout: FurnitureLayout, catalog: MarketFurnitureItem[]) {
   const byId = new Map(catalog.map((c) => [c.itemId, c]))
   return layout.placements.reduce((sum, p) => sum + (p.catalogItemId ? byId.get(p.catalogItemId)?.price.amount ?? 0 : 0), 0)
+}
+
+/**
+ * M3-6 예산: 이 자리(slot)에 쓸 수 있는 최대 가격.
+ * = 예산 − (다른 자리에 이미 고른 상품 합계). 지금 자리에 고른 상품 값은 빼지 않는다(바꿔 끼울 수 있게).
+ * 예산이 없으면 Infinity.
+ */
+export function maxPriceForSlot(layout: FurnitureLayout, catalog: MarketFurnitureItem[], budget: number | null, slotId: string) {
+  if (budget == null) return Infinity
+  const others = { ...layout, placements: layout.placements.filter((p) => p.instanceId !== slotId) }
+  return budget - totalPrice(others, catalog)
+}
+
+/** 예산 안/밖으로 나눈다 */
+export function splitByBudget<T extends { item: MarketFurnitureItem }>(list: T[], maxPrice: number) {
+  return {
+    within: list.filter((f) => f.item.price.amount <= maxPrice),
+    over: list.filter((f) => f.item.price.amount > maxPrice),
+  }
 }
