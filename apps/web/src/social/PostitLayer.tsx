@@ -8,7 +8,7 @@ import { Furniture } from '../scene/Furniture'
 import { RoomScene } from '../scene/RoomScene'
 import type { FurnitureLayout, RoomData } from '../types/schema'
 import { toPostitAnchor } from './postitAnchor'
-import { applyPostitReview, createPostit, PostitApiError, reviewPostit, type PlacementProposal, type PostitAnchor, type PostitSession, type ProposalReview, type SavedPostit } from './postitApi'
+import { applyPostitReview, createPostit, loadSavedPostits, PostitApiError, reviewPostit, type PlacementProposal, type PostitAnchor, type PostitSession, type ProposalReview, type SavedPostit } from './postitApi'
 import './postitLayer.css'
 
 const noteLabels = { guestbook: '방명록', proposal: '배치 제안' } as const
@@ -377,6 +377,22 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
       ? current : [...current, fromSavedPostit(note)])
   }, [])
 
+  const visitLayoutId = visit?.layoutId
+  const syncPostits = useCallback((signal: AbortSignal) => {
+    if (!session || !visitLayoutId) return
+    void loadSavedPostits(session, visitLayoutId, signal).then((postits) => {
+      if (signal.aborted) return
+      setNotes((current) => {
+        // Keep notes delivered while the REST request was in flight.
+        const merged = new Map(current.map((note) => [note.id, note]))
+        for (const postit of postits) merged.set(postit.postitId, fromSavedPostit(postit))
+        return [...merged.values()]
+      })
+    }).catch(() => {
+      // Keep the current notes if REST is temporarily unavailable.
+    })
+  }, [session, visitLayoutId])
+
   const [previewNoteId, setPreviewNoteId] = useState<RoomNote['id']>()
   const [storageError, setStorageError] = useState(false)
   const [serverError, setServerError] = useState('')
@@ -633,7 +649,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
                     {surface}
                   </group>
                 )
-                return visit ? <VisitPresence connection={visit} publish={publishPostit} onPostit={receivePostit}>{floor}</VisitPresence> : floor
+                return visit ? <VisitPresence connection={visit} publishRef={publishPostit} onPostit={receivePostit} syncPostits={session ? syncPostits : undefined}>{floor}</VisitPresence> : floor
               }}
               furniture={
                 <>

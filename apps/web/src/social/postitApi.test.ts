@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { FurnitureLayout } from '../types/schema'
-import { applyPostitReview, createPostit, reviewPostit, type PostitDraft, type ProposalReview } from './postitApi'
+import { applyPostitReview, createPostit, loadSavedPostits, reviewPostit, type PostitDraft, type ProposalReview } from './postitApi'
 
 const owner = { apiUrl: 'http://test.local/', role: 'owner', accessToken: 'owner-token' } as const
 const layout: FurnitureLayout = {
@@ -52,4 +52,18 @@ it('reviews without writing and applies only with the version that was inspected
 it('surfaces conflicts so an outdated proposal is not silently overwritten', async () => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 409 })))
   await expect(applyPostitReview(owner, layout, review)).rejects.toMatchObject({ status: 409 })
+})
+
+it('reloads saved post-its with a view-only invite and supports cancellation', async () => {
+  const postit = { ...draft, postitId: 'pin_saved', resolved: false }
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...layout, postits: [postit] }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { signal } = new AbortController()
+  const guest = { apiUrl: owner.apiUrl, role: 'guest', permission: 'view', inviteToken: 'view-token' } as const
+
+  await expect(loadSavedPostits(guest, layout.layoutId, signal)).resolves.toEqual([postit])
+  const [url, request] = fetchMock.mock.calls[0]
+  expect(url).toBe('http://test.local/layouts/lay_test')
+  expect(request).toMatchObject({ method: 'GET', signal })
+  expect(new Headers(request?.headers).get('X-Invite-Token')).toBe('view-token')
 })
