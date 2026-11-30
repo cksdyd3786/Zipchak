@@ -2,12 +2,15 @@
 //   POST /rooms · GET /rooms · GET /rooms/:roomId
 //   GET·POST /rooms/:roomId/layouts · GET·PUT /layouts/:layoutId
 //
-// - 모든 경로는 Bearer 토큰이 필요하다 (auth.ts, #12 전 임시 인증). 초대 토큰(X-Invite-Token)은 M5-1 에서 붙인다.
+// - 모든 경로는 Bearer 토큰이 필요하다 (auth.ts, #12 전 임시 인증).
+// - M5-1 게스트: GET /rooms/:roomId · GET /layouts/:layoutId 만 X-Invite-Token 으로도 읽는다 (그 초대의 roomId·layoutId 만,
+//   다르면 404). 그 밖의 경로에 초대 토큰만 오면 403 (guest.ts).
 // - 남의 방·배치안은 조회 시 404 (있는지도 알리지 않는다). PUT 만 openapi 대로 403.
 // - roomId·ownerId·layoutId·version·시간은 서버가 채우고, 채운 결과 전체를 packages/schema 로 검증한 뒤 저장한다.
 import { Router, type RequestHandler } from "express";
 import { currentUser, requireUser } from "../auth.js";
 import { AppError } from "../errors.js";
+import { currentGuest, rejectGuest, requireUserOrGuest } from "../guest.js";
 import { newId, nowIso } from "../ids.js";
 import { validate } from "../schema.js";
 import type { Store } from "../store.js";
@@ -21,6 +24,7 @@ export function roomsRouter(store: Store): Router {
   const router = Router();
   router.post(
     "/rooms",
+    rejectGuest,
     requireUser,
     handle(async (req, res) => {
       const user = currentUser(res);
@@ -41,6 +45,7 @@ export function roomsRouter(store: Store): Router {
 
   router.get(
     "/rooms",
+    rejectGuest,
     requireUser,
     handle(async (_req, res) => {
       const user = currentUser(res);
@@ -60,14 +65,23 @@ export function roomsRouter(store: Store): Router {
 
   router.get(
     "/rooms/:roomId",
-    requireUser,
+    requireUserOrGuest(store),
     handle(async (req, res) => {
-      res.json(await ownRoom(store, req.params.roomId, currentUser(res).userId));
+      const { roomId } = req.params;
+      const guest = currentGuest(res);
+      if (guest) {
+        const room = guest.roomId === roomId ? await store.getRoom(roomId) : undefined;
+        if (!room) throw new AppError("NOT_FOUND", 404, "방을 찾을 수 없습니다", { roomId });
+        res.json(room);
+        return;
+      }
+      res.json(await ownRoom(store, roomId, currentUser(res).userId));
     }),
   );
 
   router.get(
     "/rooms/:roomId/layouts",
+    rejectGuest,
     requireUser,
     handle(async (req, res) => {
       const room = await ownRoom(store, req.params.roomId, currentUser(res).userId);
@@ -78,6 +92,7 @@ export function roomsRouter(store: Store): Router {
 
   router.post(
     "/rooms/:roomId/layouts",
+    rejectGuest,
     requireUser,
     handle(async (req, res) => {
       const user = currentUser(res);
@@ -103,8 +118,15 @@ export function roomsRouter(store: Store): Router {
 
   router.get(
     "/layouts/:layoutId",
-    requireUser,
+    requireUserOrGuest(store),
     handle(async (req, res) => {
+      const guest = currentGuest(res);
+      if (guest) {
+        const layout = guest.layoutId === req.params.layoutId ? await store.getLayout(req.params.layoutId) : undefined;
+        if (!layout || layout.roomId !== guest.roomId) throw layoutNotFound(req.params.layoutId);
+        res.json(layout);
+        return;
+      }
       const layout = await store.getLayout(req.params.layoutId);
       if (!layout) throw layoutNotFound(req.params.layoutId);
       await ownRoom(store, layout.roomId, currentUser(res).userId, () => layoutNotFound(req.params.layoutId));
@@ -114,6 +136,7 @@ export function roomsRouter(store: Store): Router {
 
   router.put(
     "/layouts/:layoutId",
+    rejectGuest,
     requireUser,
     handle(async (req, res) => {
       const { layoutId } = req.params;
