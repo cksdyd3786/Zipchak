@@ -1,5 +1,7 @@
 // REST 클라이언트. VITE_API_URL이 없으면 Mock으로 동작한다 (E의 API 서버가 붙기 전까지).
 import { findViolations, type Violation } from '../layout/collision'
+import { mockRecommend } from '../recommend/mockRecommend'
+import { MOCK_QUESTIONS, type Answers, type Question } from '../recommend/questions'
 import type { FurnitureLayout, RoomData } from '../types/schema'
 
 const API_URL = import.meta.env.VITE_API_URL as string | undefined
@@ -41,4 +43,37 @@ export async function fetchTemplates(signal?: AbortSignal): Promise<RoomData[]> 
     import('@schema/fixtures/templates/tpl-6py-studio.json'),
   ])
   return [t4.default, t5.default, t6.default] as RoomData[]
+}
+
+/** GET /questions → 질문 3~5개 (M2-1). API가 없으면 엔진과 같은 Mock 질문 */
+export async function fetchQuestions(signal?: AbortSignal): Promise<Question[]> {
+  if (API_URL) {
+    const res = await fetch(`${API_URL}/questions`, { signal })
+    if (!res.ok) throw new Error(`questions 실패: ${res.status}`)
+    return (await res.json()).questions
+  }
+  return MOCK_QUESTIONS
+}
+
+/** POST /rooms/:roomId/recommend → 배치안 최대 3개 (M2-1). API가 없으면 웹 Mock 추천 */
+export async function recommendLayouts(
+  room: RoomData,
+  body: { answers: Answers; budget?: number | null },
+  signal?: AbortSignal,
+): Promise<FurnitureLayout[]> {
+  if (API_URL) {
+    const res = await fetch(`${API_URL}/rooms/${room.roomId}/recommend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    })
+    // 서버에 없는 방(파일로 연 방 등)은 지금 API가 404를 준다 → Mock으로 대신 (저장 API 연결 전까지)
+    if (res.status !== 404) {
+      if (!res.ok) throw new Error(`recommend 실패: ${res.status}`)
+      return res.json()
+    }
+  }
+  await new Promise((r) => setTimeout(r, 300))
+  return mockRecommend(room, body.answers)
 }

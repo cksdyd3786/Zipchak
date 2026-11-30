@@ -5,6 +5,7 @@ import { RoomEditor } from './editor/RoomEditor'
 import { TemplatePicker } from './editor/TemplatePicker'
 import { LayoutEditor } from './layout/LayoutEditor'
 import { layoutFromRoom } from './layout/layoutFromRoom'
+import { RecommendFlow } from './recommend/RecommendFlow'
 import { RoomScene } from './scene/RoomScene'
 import { RoomFileViewer } from './viewer/RoomFileViewer'
 import type { FurnitureLayout, RoomData } from './types/schema'
@@ -12,7 +13,7 @@ import type { FurnitureLayout, RoomData } from './types/schema'
 const sampleRoom = roomSample as RoomData
 const sampleLayout = layoutSample as unknown as FurnitureLayout
 
-type Mode = 'open' | 'template' | 'editor' | 'layout' | 'sample'
+type Mode = 'open' | 'template' | 'editor' | 'recommend' | 'layout' | 'sample'
 
 export default function App() {
   const [mode, setMode] = useState<Mode>('open')
@@ -45,6 +46,7 @@ export default function App() {
         {tab('open', '파일 열기')}
         {tab('template', '템플릿 (M1-3)')}
         {tab('editor', '치수로 만들기 (M1-2)')}
+        {tab('recommend', 'AI 배치 (M2-1)')}
         {tab('layout', '가구 배치 (M4-2)')}
         {tab('sample', '샘플 방 보기')}
       </div>
@@ -52,6 +54,7 @@ export default function App() {
         {mode === 'open' && <RoomFileViewer initialRoom={currentRoom === sampleRoom ? null : currentRoom} onRoomLoaded={setCurrentRoom} onEditFurniture={() => setMode('layout')} />}
         {mode === 'template' && <TemplatePicker onUseRoom={openInLayout} />}
         {mode === 'editor' && <RoomEditor onUseRoom={openInLayout} />}
+        {mode === 'recommend' && <RecommendFlow key={currentRoom.roomId} room={currentRoom} />}
         {mode === 'layout' && <LayoutEditor key={currentRoom.roomId} room={currentRoom} initialLayout={currentLayout} />}
         {mode === 'sample' && <RoomScene room={sampleRoom} />}
       </div>
