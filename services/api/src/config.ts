@@ -6,12 +6,17 @@ export interface Config {
   corsOrigins: string[];
   /** 끝의 / 를 뺀 엔진(D) 주소 */
   engineUrl: string;
+  /** 끝의 / 를 뺀 웹(B) 주소. 초대 링크 = <publicWebUrl>/v/<inviteToken> */
+  publicWebUrl: string;
+  /** 끝의 / 를 뺀 이 API 의 공개 주소 (qrPngUrl 앞부분). 없으면 요청의 Host 로 만든다 */
+  publicApiUrl?: string;
 }
 
 export const DEFAULTS = {
   PORT: 4000,
   CORS_ORIGIN: "http://localhost:5173",
   ENGINE_URL: "http://localhost:8000",
+  PUBLIC_WEB_URL: "http://localhost:5173",
 } as const;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -22,6 +27,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .map((s) => s.trim())
       .filter(Boolean),
     engineUrl: parseUrl("ENGINE_URL", env.ENGINE_URL || DEFAULTS.ENGINE_URL).replace(/\/+$/, ""),
+    publicWebUrl: parseUrl("PUBLIC_WEB_URL", env.PUBLIC_WEB_URL || DEFAULTS.PUBLIC_WEB_URL).replace(/\/+$/, ""),
+    ...(env.PUBLIC_API_URL ? { publicApiUrl: parseUrl("PUBLIC_API_URL", env.PUBLIC_API_URL).replace(/\/+$/, "") } : {}),
   };
 }
 
