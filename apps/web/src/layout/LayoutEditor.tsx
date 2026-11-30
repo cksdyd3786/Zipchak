@@ -1,9 +1,10 @@
 // M4-2 가구 직접 편집 화면: 드래그(50mm 스냅)·90° 회전·삭제, 충돌 빨간색, 놓으면 점수 재계산
 import { useEffect, useMemo, useState } from 'react'
-import { validateLayout, type ValidateResult } from '../lib/api'
+import { assetUrl, fetchCatalog, validateLayout, type ValidateResult } from '../lib/api'
+import { MarketPanel } from '../market/MarketPanel'
 import { RoomScene } from '../scene/RoomScene'
 import { useLayoutStore } from '../store/layoutStore'
-import type { FurnitureLayout, RoomData } from '../types/schema'
+import type { FurnitureLayout, MarketFurnitureItem, RoomData } from '../types/schema'
 import { findViolations } from './collision'
 import { EditableFurniture } from './EditableFurniture'
 import { QUICK_FURNITURE, newPlacement } from './layoutFromRoom'
@@ -13,10 +14,19 @@ const VALIDATE_DEBOUNCE_MS = 500
 const btn = { padding: '8px 12px', marginRight: 6, background: '#33343b', color: '#eee', border: '1px solid #555', borderRadius: 6, cursor: 'pointer', fontSize: 14 } as const
 
 export function LayoutEditor({ room, initialLayout, onSave }: { room: RoomData; initialLayout: FurnitureLayout; onSave?: (l: FurnitureLayout) => void }) {
-  const { layout, selectedId, draggingId, setLayout, rotate, remove, add } = useLayoutStore()
+  const { layout, selectedId, draggingId, setLayout, rotate, remove, add, replace, select } = useLayoutStore()
   const [seq, setSeq] = useState(1)
 
   useEffect(() => setLayout(initialLayout), [initialLayout, setLayout])
+
+  // M3-5 카탈로그 (상품 목록 + .glb 주소)
+  const [catalog, setCatalog] = useState<MarketFurnitureItem[]>([])
+  useEffect(() => {
+    const ctrl = new AbortController()
+    fetchCatalog(ctrl.signal).then(setCatalog).catch(() => {})
+    return () => ctrl.abort()
+  }, [])
+  const models = useMemo(() => Object.fromEntries(catalog.map((c) => [c.itemId, assetUrl(c.asset.glbUrl)])), [catalog])
 
   // 클라이언트 즉시 충돌 판정
   const violations = useMemo(() => (layout ? findViolations(room, layout.placements) : []), [room, layout])
@@ -60,7 +70,7 @@ export function LayoutEditor({ room, initialLayout, onSave }: { room: RoomData; 
       <RoomScene
         room={room}
         layout={layout}
-        furniture={<EditableFurniture placements={layout.placements} badIds={badIds} />}
+        furniture={<EditableFurniture placements={layout.placements} badIds={badIds} models={models} />}
       />
 
       {/* 왼쪽 위: 점수·위반 */}
@@ -97,6 +107,11 @@ export function LayoutEditor({ room, initialLayout, onSave }: { room: RoomData; 
           ))}
         </div>
       </div>
+
+      {/* 오른쪽: 마켓 (M3-5) */}
+      {catalog.length > 0 && (
+        <MarketPanel room={room} layout={layout} catalog={catalog} selectedId={selectedId} onSelect={select} onReplace={replace} onAdd={add} />
+      )}
 
       {/* 아래: 선택한 가구 도구 + 저장 */}
       <div style={{ position: 'absolute', left: '50%', bottom: 16, transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', padding: 8, borderRadius: 10, background: '#16171bdd' }}>

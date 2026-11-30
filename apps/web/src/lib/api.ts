@@ -2,7 +2,7 @@
 import { findViolations, type Violation } from '../layout/collision'
 import { mockRecommend } from '../recommend/mockRecommend'
 import { MOCK_QUESTIONS, type Answers, type Question } from '../recommend/questions'
-import type { FurnitureLayout, RoomData } from '../types/schema'
+import type { FurnitureLayout, MarketFurnitureItem, RoomData } from '../types/schema'
 
 const API_URL = import.meta.env.VITE_API_URL as string | undefined
 
@@ -76,4 +76,36 @@ export async function recommendLayouts(
   }
   await new Promise((r) => setTimeout(r, 300))
   return mockRecommend(room, body.answers)
+}
+
+/** GET /catalog → MarketFurnitureItem[] (M3-1). API가 없으면 fixtures/catalog.json */
+export async function fetchCatalog(signal?: AbortSignal): Promise<MarketFurnitureItem[]> {
+  if (API_URL) {
+    const res = await fetch(`${API_URL}/catalog`, { signal })
+    if (!res.ok) throw new Error(`catalog 실패: ${res.status}`)
+    return res.json()
+  }
+  const mod = await import('@schema/fixtures/catalog.json')
+  return (mod.default as unknown as MarketFurnitureItem[]).filter((c) => c.status === 'available')
+}
+
+export type EventType = 'item_previewed' | 'purchase_click' | 'recommend_viewed' | 'layout_saved'
+
+/** POST /events (퍼널 기록). 실패해도 화면 동작은 막지 않는다 */
+export function logEvent(event: { type: EventType; roomId?: string | null; layoutId?: string | null; itemId?: string | null }) {
+  if (!API_URL) return
+  void fetch(`${API_URL}/events`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(event),
+    keepalive: true, // 새 탭으로 넘어가도 요청이 끝나게
+  }).catch(() => {})
+}
+
+/** 상품 3D 모델 주소. VITE_ASSET_BASE가 없으면 null → 반투명 박스로 대신 */
+export function assetUrl(glbUrl: string | null | undefined): string | null {
+  const base = import.meta.env.VITE_ASSET_BASE as string | undefined
+  if (!glbUrl) return null
+  if (/^https?:\/\//.test(glbUrl)) return glbUrl
+  return base ? base.replace(/\/+$/, '') + glbUrl : null
 }
