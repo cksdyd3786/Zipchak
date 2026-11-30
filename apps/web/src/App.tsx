@@ -6,7 +6,9 @@ import { TemplatePicker } from './editor/TemplatePicker'
 import { LayoutEditor } from './layout/LayoutEditor'
 import { layoutFromRoom } from './layout/layoutFromRoom'
 import { RoomScene } from './scene/RoomScene'
-import { PostitRoom } from './social/PostitLayer'
+import { GuestLinkPage } from './social/GuestPage'
+import { OwnerPostits } from './social/OwnerPostits'
+import { socialApiUrl } from './social/postitApi'
 import { RoomFileViewer } from './viewer/RoomFileViewer'
 import type { FurnitureLayout, RoomData } from './types/schema'
 
@@ -16,6 +18,14 @@ const sampleLayout = layoutSample as unknown as FurnitureLayout
 type Mode = 'open' | 'template' | 'editor' | 'layout' | 'sample' | 'postit'
 
 export default function App() {
+  const pathname = window.location.pathname
+  if (pathname.startsWith('/v/')) {
+    return <GuestLinkPage pathname={pathname} apiUrl={socialApiUrl} />
+  }
+  return <RoomApp />
+}
+
+function RoomApp() {
   const [mode, setMode] = useState<Mode>('open')
   // [가구 배치] 탭에서 편집할 방: [파일 열기]로 연 방, 아직 없으면 샘플 방
   const [currentRoom, setCurrentRoom] = useState<RoomData>(sampleRoom)
@@ -56,7 +66,7 @@ export default function App() {
         {mode === 'editor' && <RoomEditor onUseRoom={openInLayout} />}
         {mode === 'layout' && <LayoutEditor key={currentRoom.roomId} room={currentRoom} initialLayout={currentLayout} />}
         {mode === 'sample' && <RoomScene room={sampleRoom} />}
-        {mode === 'postit' && <PostitRoom room={currentRoom} layout={currentLayout} />}
+        {mode === 'postit' && <OwnerPostits room={currentRoom} layout={currentLayout} />}
       </div>
     </div>
   )

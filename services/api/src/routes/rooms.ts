@@ -9,6 +9,7 @@ import { Router, type RequestHandler } from "express";
 import { currentUser, requireUser } from "../auth.js";
 import { AppError } from "../errors.js";
 import { newId, nowIso } from "../ids.js";
+import { moveOrphanedPostits } from "../postitAnchors.js";
 import { validate } from "../schema.js";
 import type { Store } from "../store.js";
 import type { FurnitureLayout, RoomData } from "../types.js";
@@ -136,8 +137,8 @@ export function roomsRouter(store: Store): Router {
       const next: FurnitureLayout = {
         ...body,
         version: current.version + 1,
-        // 포스트잇은 POST /layouts/:id/postits(M5-2)로만 바뀐다 — 주인이 옛 화면에서 저장해도 손님 포스트잇이 지워지지 않게
-        postits: current.postits,
+        // 오래된 화면에서 저장해도 서버에 있는 포스트잇을 보존한다.
+        postits: moveOrphanedPostits(current, body),
         createdAt: current.createdAt,
         updatedAt: nowIso(),
       };

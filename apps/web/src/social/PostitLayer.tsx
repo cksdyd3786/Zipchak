@@ -7,29 +7,22 @@ import { Furniture } from '../scene/Furniture'
 import { RoomScene } from '../scene/RoomScene'
 import type { FurnitureLayout, RoomData } from '../types/schema'
 import { toPostitAnchor } from './postitAnchor'
+import { applyPostitReview, createPostit, PostitApiError, reviewPostit, type PlacementProposal, type PostitAnchor, type PostitSession, type ProposalReview, type SavedPostit } from './postitApi'
 import './postitLayer.css'
-
-type PostitAnchor = ReturnType<typeof toPostitAnchor>
 
 const noteLabels = { guestbook: '방명록', proposal: '배치 제안' } as const
 type NoteType = keyof typeof noteLabels
 
 type FloorPosition = { x: number; z: number }
-type PlacementProposal = {
-  furnitureInstanceId: string
-  suggestedPosition: FloorPosition
-  suggestedRotationDeg: 0 | 90 | 180 | 270
-}
-
 type RoomNote = {
-  id: number
+  id: number | string
   type: NoteType
   anchor: PostitAnchor
   text: string
   proposal?: PlacementProposal
 }
 
-type StoredRoomNote = Omit<RoomNote, 'type'> & { type?: NoteType }
+type StoredRoomNote = Omit<RoomNote, 'id' | 'type'> & { id: number; type?: NoteType }
 
 const noteLimit = 140
 const paperColor = '#ffe380'
@@ -72,6 +65,10 @@ function readNotes(storageKey: string): RoomNote[] {
   } catch {
     return []
   }
+}
+
+function fromSavedPostit(note: SavedPostit): RoomNote {
+  return { id: note.postitId, type: note.type, text: note.text, anchor: note.anchor, proposal: note.resolved ? undefined : note.proposal ?? undefined }
 }
 
 type SurfaceProps = {
@@ -343,31 +340,42 @@ function canPlaceFurniture(
   return inside && !room.walls.some((wall) => crossesFootprint(wall.start, wall.end))
 }
 
-type PostitRoomProps = { room: RoomData; layout?: FurnitureLayout | null }
+type PostitRoomProps = { room: RoomData; layout?: FurnitureLayout | null; session?: PostitSession }
 
-export function PostitRoom({ room, layout }: PostitRoomProps) {
+export function PostitRoom({ room, layout, session }: PostitRoomProps) {
   const storageKey = `zipchak:room-postits:v1:${JSON.stringify([room.roomId, layout?.layoutId ?? null])}`
-  return <RoomPostits key={storageKey} room={room} layout={layout} storageKey={storageKey} />
+  const mode = session?.role === 'guest' ? session.permission : session?.role ?? 'local'
+  return <RoomPostits key={`${storageKey}:${mode}`} room={room} layout={layout} storageKey={storageKey} session={session} />
 }
 
-function RoomPostits({ room, layout, storageKey }: PostitRoomProps & { storageKey: string }) {
+function RoomPostits({ room, layout: initialLayout, storageKey, session }: PostitRoomProps & { storageKey: string }) {
   const [anchor, setAnchor] = useState<PostitAnchor>()
   const [text, setText] = useState('')
   const [noteType, setNoteType] = useState<NoteType>('guestbook')
   const [destination, setDestination] = useState<FloorPosition>()
   const [hoverDestination, setHoverDestination] = useState<FloorPosition>()
-  const [notes, setNotes] = useState(() => readNotes(storageKey))
-  const [previewNoteId, setPreviewNoteId] = useState<number>()
+  const [savedLayout, setSavedLayout] = useState<FurnitureLayout>()
+  const layout = savedLayout ?? initialLayout
+  const [notes, setNotes] = useState(() => session
+    ? ((Array.isArray(initialLayout?.postits) ? initialLayout.postits : []) as SavedPostit[]).map(fromSavedPostit)
+    : readNotes(storageKey))
+  const [previewNoteId, setPreviewNoteId] = useState<RoomNote['id']>()
   const [storageError, setStorageError] = useState(false)
+  const [serverError, setServerError] = useState('')
+  const [serverBusy, setServerBusy] = useState(false)
+  const [review, setReview] = useState<ProposalReview>()
+  const pendingRequest = useRef(false)
+  const mayWrite = !session || session.role === 'owner' || session.permission === 'postit'
   const trimmedText = text.trim()
   const characterCount = Array.from(trimmedText).length
   const isProposal = noteType === 'proposal'
   const needsDestination = isProposal && !destination
   const furniture = layout?.placements ?? room.existingFurniture
   const pickedFurniture = furniture.find((item) => item.instanceId === anchor?.furnitureInstanceId)
+  const canPropose = pickedFurniture && ('locked' in pickedFurniture ? !pickedFurniture.locked : pickedFurniture.movable)
   const positionBlocked = !!(isProposal && pickedFurniture && destination &&
     !canPlaceFurniture(room, pickedFurniture, destination, pickedFurniture.rotationDeg))
-  const canSave = characterCount > 0 && characterCount <= noteLimit && !needsDestination && !positionBlocked
+  const canSave = mayWrite && !serverBusy && characterCount > 0 && characterCount <= noteLimit && !needsDestination && !positionBlocked
   const proposedPosition = destination ?? hoverDestination
   const draftProposal: PlacementProposal | undefined = isProposal && pickedFurniture && proposedPosition
     ? {
@@ -378,17 +386,27 @@ function RoomPostits({ room, layout, storageKey }: PostitRoomProps & { storageKe
     : undefined
   const preview = notes.find((note) => note.id === previewNoteId)?.proposal ?? draftProposal
   const previewFurniture = furniture.find((item) => item.instanceId === preview?.furnitureInstanceId)
-  const previewBlocked = !!(preview && previewFurniture &&
-    !canPlaceFurniture(room, previewFurniture, preview.suggestedPosition, preview.suggestedRotationDeg))
+  const reviewedPlacement = review?.previewLayout.placements.find((item) => item.instanceId === preview?.furnitureInstanceId)
+  const previewPosition = reviewedPlacement?.position ?? preview?.suggestedPosition
+  const previewRotation = reviewedPlacement?.rotationDeg ?? preview?.suggestedRotationDeg
+  const previewBlocked = !!(previewPosition && previewRotation !== undefined && previewFurniture &&
+    !canPlaceFurniture(room, previewFurniture, previewPosition, previewRotation))
 
   function selectAnchor(nextAnchor: PostitAnchor) {
+    if (!mayWrite || pendingRequest.current) return
+    setReview(undefined)
+    setPreviewNoteId(undefined)
+    setServerError('')
     setAnchor(nextAnchor)
-    if (nextAnchor.targetType === 'wall') setNoteType('guestbook')
-    if (anchor?.furnitureInstanceId !== nextAnchor.furnitureInstanceId) setDestination(undefined)
+    setNoteType('guestbook')
+    if (anchor?.furnitureInstanceId !== nextAnchor.furnitureInstanceId) {
+      setDestination(undefined)
+      setHoverDestination(undefined)
+    }
   }
 
   function followFloor(event: ThreeEvent<PointerEvent>) {
-    if (destination || !isProposal || !pickedFurniture || event.pointerType === 'touch' || event.buttons !== 0) return
+    if (pendingRequest.current || destination || !isProposal || !pickedFurniture || event.pointerType === 'touch' || event.buttons !== 0) return
     const target = { x: mToMm(event.point.x), z: mToMm(event.point.z) }
     setPreviewNoteId(undefined)
     setHoverDestination((current) =>
@@ -397,7 +415,7 @@ function RoomPostits({ room, layout, storageKey }: PostitRoomProps & { storageKe
   }
 
   function pickDestination(event: ThreeEvent<MouseEvent>) {
-    if (noteType !== 'proposal' || anchor?.targetType !== 'furniture' || event.delta > 4) return
+    if (pendingRequest.current || noteType !== 'proposal' || anchor?.targetType !== 'furniture' || event.delta > 4) return
     event.stopPropagation()
     setPreviewNoteId(undefined)
     const target = { x: mToMm(event.point.x), z: mToMm(event.point.z) }
@@ -416,12 +434,28 @@ function RoomPostits({ room, layout, storageKey }: PostitRoomProps & { storageKe
     setText('')
     setNoteType('guestbook')
     setDestination(undefined)
+    setHoverDestination(undefined)
   }
 
-  function saveNote(event: FormEvent<HTMLFormElement>) {
+  async function saveNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!anchor || !canSave || (isProposal && !draftProposal)) return
-    const id = notes.reduce((latest, note) => Math.max(latest, note.id), 0) + 1
+    if (!anchor || !canSave || pendingRequest.current || (isProposal && !draftProposal)) return
+    if (session) {
+      if (!layout) {
+        setServerError('저장된 배치안을 먼저 불러와 주세요.')
+        return
+      }
+      await runRequest('포스트잇을 저장하지 못했어요. 다시 시도해 주세요.', async () => {
+        const note = await createPostit(session, layout.layoutId, {
+          type: noteType, anchor, text: trimmedText, color: 'yellow', proposal: draftProposal,
+        })
+        setNotes((current) => [...current.filter((item) => item.id !== note.postitId), fromSavedPostit(note)])
+        closeEditor()
+      })
+      return
+    }
+
+    const id = notes.reduce((latest, note) => typeof note.id === 'number' ? Math.max(latest, note.id) : latest, 0) + 1
     const updatedNotes = [...notes, { id, type: noteType, anchor, text: trimmedText, proposal: draftProposal }]
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(updatedNotes))
@@ -433,6 +467,58 @@ function RoomPostits({ room, layout, storageKey }: PostitRoomProps & { storageKe
     closeEditor()
   }
 
+  async function runRequest(message: string, action: () => Promise<void>) {
+    if (pendingRequest.current) return
+    pendingRequest.current = true
+    setServerBusy(true)
+    setServerError('')
+    try {
+      await action()
+    } catch (error) {
+      setServerError(error instanceof PostitApiError && error.status === 409
+        ? '배치안이 바뀌었어요. 새로고침한 뒤 제안을 다시 검사해 주세요.'
+        : message)
+    } finally {
+      pendingRequest.current = false
+      setServerBusy(false)
+    }
+  }
+
+  function toggleProposal(note: RoomNote) {
+    if (pendingRequest.current) return
+    if (previewNoteId === note.id) {
+      setPreviewNoteId(undefined)
+      setReview(undefined)
+      return
+    }
+    if (!session) {
+      setPreviewNoteId(note.id)
+      return
+    }
+    const postitId = note.id
+    if (session.role !== 'owner' || !layout || typeof postitId !== 'string') return
+    closeEditor()
+    setReview(undefined)
+    setPreviewNoteId(undefined)
+    void runRequest('배치 제안을 검사하지 못했어요. 다시 시도해 주세요.', async () => {
+      const result = await reviewPostit(session, layout.layoutId, postitId)
+      setReview(result)
+      setPreviewNoteId(note.id)
+    })
+  }
+
+  function saveProposal() {
+    if (session?.role !== 'owner' || !layout || !review) return
+    void runRequest('배치 제안을 적용하지 못했어요. 다시 시도해 주세요.', async () => {
+      const next = await applyPostitReview(session, layout, review)
+      setSavedLayout(next)
+      if (Array.isArray(next.postits)) setNotes((next.postits as SavedPostit[]).map(fromSavedPostit))
+      setReview(undefined)
+      setPreviewNoteId(undefined)
+      closeEditor()
+    })
+  }
+
   return (
     <main className="postit-page">
       <div className="postit-workspace">
@@ -440,21 +526,51 @@ function RoomPostits({ room, layout, storageKey }: PostitRoomProps & { storageKe
           <header className="postit-page__header">
             <h1>포스트잇 남기기</h1>
             <p>{room.name}</p>
-            <p>벽이나 가구에 방명록을 남겨보세요. 가구를 누르면 배치도 제안할 수 있어요.</p>
+            <p>{mayWrite ? '벽이나 가구에 방명록을 남겨보세요. 가구를 누르면 배치도 제안할 수 있어요.' : '방과 포스트잇을 둘러볼 수 있어요.'}</p>
           </header>
           {storageError && <p className="postit-page__warning" role="status">브라우저에 저장하지 못했어요. 새로고침하면 이 메모가 사라질 수 있어요.</p>}
+          {serverError && <p className="postit-page__warning" role="alert">{serverError}</p>}
+          {serverBusy && <p role="status">서버 응답을 기다리고 있어요…</p>}
+          {session && notes.length > 0 && (
+            <details className="postit-editor__notes">
+              <summary>포스트잇 {notes.length}개</summary>
+              <ul>
+                {notes.map((note) => (
+                  <li key={note.id}>
+                    <p>{note.text}</p>
+                    {session.role === 'owner' && note.proposal && (
+                      <button type="button" disabled={serverBusy} onClick={() => toggleProposal(note)}>
+                        {previewNoteId === note.id ? '미리보기 끄기' : '배치 제안 검사'}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {review && (
+            <section aria-label="배치 제안 검사 결과">
+              <h2>배치 제안 검사 결과</h2>
+              {review.analysis && <p>점수 {review.analysis.score}점</p>}
+              {review.violations.length > 0 ? (
+                <ul>{review.violations.map((item, index) => <li key={index}>{item.message}</li>)}</ul>
+              ) : <p>발견된 배치 문제 없음</p>}
+              <button className="postit-editor__primary" type="button" disabled={serverBusy} onClick={saveProposal}>제안 적용</button>
+            </section>
+          )}
           {anchor && <h2>새 포스트잇</h2>}
           {anchor ? (
             <form onSubmit={saveNote}>
               <label htmlFor="postit-type">메모 유형</label>
-              <select id="postit-type" value={noteType} onChange={(event) => {
+              <select id="postit-type" value={noteType} disabled={serverBusy} onChange={(event) => {
                 setNoteType(event.currentTarget.value === 'proposal' ? 'proposal' : 'guestbook')
                 setDestination(undefined)
+                setHoverDestination(undefined)
               }}>
                 <option value="guestbook">{noteLabels.guestbook}</option>
-                <option value="proposal" disabled={anchor.targetType !== 'furniture'}>{noteLabels.proposal}</option>
+                <option value="proposal" disabled={!canPropose}>{noteLabels.proposal}</option>
               </select>
-              {anchor.targetType === 'wall' && <small>배치 제안을 남기려면 가구를 클릭하세요.</small>}
+              {!canPropose && <small>배치 제안은 이동 가능한 가구에 남길 수 있어요.</small>}
               {noteType === 'proposal' && (
                 <small role="status">
                   {positionBlocked || (!destination && hoverDestination && previewBlocked) ? '가구가 벽에 걸쳐요. 방 안쪽을 눌러주세요.' : destination
@@ -463,17 +579,17 @@ function RoomPostits({ room, layout, storageKey }: PostitRoomProps & { storageKe
                 </small>
               )}
               <label htmlFor="postit-text">포스트잇 내용</label>
-              <textarea id="postit-text" rows={2} placeholder="메모를 입력하세요" value={text} onChange={(event) => setText(event.currentTarget.value)} />
+              <textarea id="postit-text" rows={2} disabled={serverBusy} placeholder="메모를 입력하세요" value={text} onChange={(event) => setText(event.currentTarget.value)} />
               <div className="postit-editor__actions">
                 {isProposal && destination && (
-                  <button className="postit-editor__cancel" type="button" onClick={() => setDestination(undefined)}>
+                  <button className="postit-editor__cancel" type="button" disabled={serverBusy} onClick={() => setDestination(undefined)}>
                     위치 다시 고르기
                   </button>
                 )}
                 <button className="postit-editor__primary" type="submit" disabled={!canSave}>
                   {positionBlocked ? '다른 위치 선택' : needsDestination ? '먼저 바닥 위치 선택' : characterCount === 0 ? '먼저 메모 입력' : '붙이기'}
                 </button>
-                <button className="postit-editor__cancel" type="button" onClick={closeEditor}>취소</button>
+                <button className="postit-editor__cancel" type="button" disabled={serverBusy} onClick={closeEditor}>취소</button>
                 <span className="postit-editor__count">{characterCount}/{noteLimit}자</span>
               </div>
             </form>
@@ -514,19 +630,23 @@ function RoomPostits({ room, layout, storageKey }: PostitRoomProps & { storageKe
                           text={note.text}
                           type={note.type}
                           previewing={previewNoteId === note.id}
-                          onTogglePreview={note.proposal ? () => {
-                            setPreviewNoteId((current) => current === note.id ? undefined : note.id)
-                          } : undefined}
+                          onTogglePreview={note.proposal && (!session || session.role === 'owner')
+                            ? () => toggleProposal(note)
+                            : undefined}
                         />
                       ))}
                       {anchor?.furnitureInstanceId === item.instanceId && <PostitMarker anchor={anchor} />}
                     </PostitLayer>
                   ))}
-                  {notes.filter((note) => room.walls.some((wall) => wall.id === note.anchor.targetId)).map((note) => (
+                  {notes.filter(({ anchor }) =>
+                    anchor.targetType === 'floor'
+                    || (anchor.targetType === 'wall' && room.walls.some((wall) => wall.id === anchor.targetId))
+                    || (anchor.targetType === 'opening' && room.openings.some((opening) => opening.id === anchor.targetId))
+                  ).map((note) => (
                     <PostitMarker key={note.id} anchor={note.anchor} text={note.text} type={note.type} />
                   ))}
                   {anchor?.targetType === 'wall' && <PostitMarker anchor={anchor} />}
-                                    {destination && !positionBlocked && (
+                  {destination && !positionBlocked && (
                     <mesh
                       position={[mmToM(destination.x), 0.01, mmToM(destination.z)]}
                       rotation-x={-Math.PI / 2}
@@ -536,10 +656,10 @@ function RoomPostits({ room, layout, storageKey }: PostitRoomProps & { storageKe
                       <meshBasicMaterial color="#2f6fed" side={DoubleSide} />
                     </mesh>
                   )}
-                  {preview && previewFurniture && (
+                  {previewPosition && previewRotation !== undefined && previewFurniture && (
                     <mesh
-                      position={[mmToM(preview.suggestedPosition.x), mmToM(previewFurniture.dimensions.height) / 2, mmToM(preview.suggestedPosition.z)]}
-                      rotation-y={degToRad(preview.suggestedRotationDeg)}
+                      position={[mmToM(previewPosition.x), mmToM(previewFurniture.dimensions.height) / 2, mmToM(previewPosition.z)]}
+                      rotation-y={degToRad(previewRotation)}
                       raycast={() => null}
                     >
                       <boxGeometry args={[

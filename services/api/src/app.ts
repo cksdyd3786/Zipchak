@@ -5,16 +5,15 @@ import express, { type Express } from "express";
 import { loadConfig, type Config } from "./config.js";
 import { errorHandler, notFoundHandler } from "./errors.js";
 import { createEngineClient, type EngineClient } from "./engine.js";
-import { catalogRouter } from "./routes/catalog.js";
+import { catalogRouter, loadCatalog } from "./routes/catalog.js";
 import { recommendRouter } from "./routes/recommend.js";
 import { roomsRouter } from "./routes/rooms.js";
+import { socialRouter } from "./routes/social.js";
 import { templatesRouter } from "./routes/templates.js";
 import { MemoryStore, type Store } from "./store.js";
 import type { MarketFurnitureItem } from "./types.js";
 
 // TODO(M0-1)  POST /auth/login
-// TODO(M5-1)  POST /rooms/:roomId/invites
-// TODO(M5-2)  POST /layouts/:layoutId/postits, POST .../postits/:postitId/preview
 // TODO(M0-3)  POST /events
 
 export interface AppOptions {
@@ -41,8 +40,11 @@ export function createApp({ config = loadConfig(), catalog, extraRoutes, engine,
 
   // fixture 는 createApp() 할 때 읽고 검증한다 — 틀리면 서버가 뜨지 않는다.
   app.use(templatesRouter()); // M1-3
-  app.use(catalogRouter(catalog)); // M3-1 (DB 적재는 #14 후속)
-  app.use(recommendRouter({ engine: engine ?? createEngineClient(config.engineUrl), catalog })); // M2-1 엔진 프록시
+  const activeCatalog = catalog ?? loadCatalog();
+  app.use(catalogRouter(activeCatalog)); // M3-1 (DB 적재는 #14 후속)
+  const engineClient = engine ?? createEngineClient(config.engineUrl);
+  app.use(recommendRouter({ engine: engineClient, catalog: activeCatalog })); // M2-1 엔진 프록시
+  app.use(socialRouter({ store, engine: engineClient, webUrl: config.corsOrigins[0] ?? "http://localhost:5173", catalog: activeCatalog }));
   app.use(roomsRouter(store)); // M0-2 방·배치안 저장 (메모리, Postgres 는 후속)
 
   extraRoutes?.(app);

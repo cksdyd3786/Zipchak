@@ -294,3 +294,54 @@
     height: clamp(19rem, 55vh, 30rem);
   }
 }
+
+.postit-owner {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.postit-owner__tools {
+  padding: .5rem .75rem;
+  background: #16171b;
+  color: #eee;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .6rem;
+}
+
+.postit-owner__tools details {
+  position: relative;
+  z-index: 2;
+}
+
+.postit-owner__tools details > :not(summary) {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: min(22rem, 90vw);
+}
+
+.postit-owner > .postit-page {
+  flex: 1;
+  min-height: 0;
+}
+
+.postit-editor__notes {
+  margin-top: .75rem;
+}
+
+.postit-editor__notes summary {
+  cursor: pointer;
+}
+
+.postit-editor__notes ul {
+  max-height: 10rem;
+  overflow: auto;
+  padding-left: 1.35rem;
+}
+
+.postit-editor__notes p {
+  white-space: pre-wrap;
+}
