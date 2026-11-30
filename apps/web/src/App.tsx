@@ -7,13 +7,14 @@ import { LayoutEditor } from './layout/LayoutEditor'
 import { layoutFromRoom } from './layout/layoutFromRoom'
 import { RecommendFlow } from './recommend/RecommendFlow'
 import { RoomScene } from './scene/RoomScene'
+import { OwnerPostits } from './social/OwnerPostits'
 import { RoomFileViewer } from './viewer/RoomFileViewer'
 import type { FurnitureLayout, RoomData } from './types/schema'
 
 const sampleRoom = roomSample as RoomData
 const sampleLayout = layoutSample as unknown as FurnitureLayout
 
-type Mode = 'open' | 'template' | 'editor' | 'recommend' | 'layout' | 'sample'
+type Mode = 'open' | 'template' | 'editor' | 'recommend' | 'layout' | 'sample' | 'postit'
 
 export default function App() {
   const [mode, setMode] = useState<Mode>('open')
@@ -49,6 +50,7 @@ export default function App() {
         {tab('recommend', 'AI 배치 (M2-1)')}
         {tab('layout', '가구 배치 (M4-2)')}
         {tab('sample', '샘플 방 보기')}
+        {tab('postit', '포스트잇')}
       </div>
       <div style={{ flex: 1, minHeight: 0 }}>
         {mode === 'open' && <RoomFileViewer initialRoom={currentRoom === sampleRoom ? null : currentRoom} onRoomLoaded={setCurrentRoom} onEditFurniture={() => setMode('layout')} />}
@@ -57,6 +59,7 @@ export default function App() {
         {mode === 'recommend' && <RecommendFlow key={currentRoom.roomId} room={currentRoom} />}
         {mode === 'layout' && <LayoutEditor key={currentRoom.roomId} room={currentRoom} initialLayout={currentLayout} />}
         {mode === 'sample' && <RoomScene room={sampleRoom} />}
+        {mode === 'postit' && <OwnerPostits room={currentRoom} layout={currentLayout} />}
       </div>
     </div>
   )

@@ -3,9 +3,14 @@ import roomSample from '@schema/fixtures/room.sample.json'
 import { RoomScene } from '../scene/RoomScene'
 import type { RoomData } from '../types/schema'
 import { loadGuestInvite, type GuestInvite } from './inviteApi'
+import { PostitRoom } from './PostitLayer'
 import './guestPage.css'
 
-export function GuestPage({ invite, signupUrl }: { invite: GuestInvite; signupUrl?: string }) {
+export function GuestPage({ invite, signupUrl, connection }: {
+  invite: GuestInvite
+  signupUrl?: string
+  connection?: { apiUrl: string; inviteToken: string }
+}) {
   const [draft, setDraft] = useState('')
   const [nickname, setNickname] = useState('')
 
@@ -65,7 +70,11 @@ export function GuestPage({ invite, signupUrl }: { invite: GuestInvite; signupUr
         </div>
       </header>
       <div className="guest-room__scene">
-        <RoomScene room={invite.room} layout={invite.layout} />
+        {connection && invite.layout ? (
+          <PostitRoom room={invite.room} layout={invite.layout} session={{
+            ...connection, role: 'guest', permission: invite.permission,
+          }} />
+        ) : <RoomScene room={invite.room} layout={invite.layout} />}
       </div>
     </main>
   )
@@ -99,7 +108,7 @@ export function GuestInviteRoute({ apiUrl, token, signupUrl }: {
       </main>
     )
   }
-  return <GuestPage invite={invite} signupUrl={signupUrl} />
+  return <GuestPage invite={invite} signupUrl={signupUrl} connection={{ apiUrl, inviteToken: token }} />
 }
 
 export function GuestLinkPage({ pathname, apiUrl, signupUrl }: {
