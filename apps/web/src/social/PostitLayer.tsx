@@ -1,6 +1,7 @@
+import { VisitPresence, type VisitConnection } from './VisitPresence'
 import { Html } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { CanvasTexture, DoubleSide, Quaternion, SRGBColorSpace, Vector3, type MeshBasicMaterial } from 'three'
 import { degToRad, mmToM, mToMm } from '../lib/units'
 import { Furniture } from '../scene/Furniture'
@@ -340,15 +341,15 @@ function canPlaceFurniture(
   return inside && !room.walls.some((wall) => crossesFootprint(wall.start, wall.end))
 }
 
-type PostitRoomProps = { room: RoomData; layout?: FurnitureLayout | null; session?: PostitSession }
+type PostitRoomProps = { room: RoomData; layout?: FurnitureLayout | null; session?: PostitSession; visit?: VisitConnection }
 
-export function PostitRoom({ room, layout, session }: PostitRoomProps) {
+export function PostitRoom({ room, layout, session, visit }: PostitRoomProps) {
   const storageKey = `zipchak:room-postits:v1:${JSON.stringify([room.roomId, layout?.layoutId ?? null])}`
   const mode = session?.role === 'guest' ? session.permission : session?.role ?? 'local'
-  return <RoomPostits key={`${storageKey}:${mode}`} room={room} layout={layout} storageKey={storageKey} session={session} />
+  return <RoomPostits key={`${storageKey}:${mode}`} room={room} layout={layout} storageKey={storageKey} session={session} visit={visit} />
 }
 
-function RoomPostits({ room, layout: initialLayout, storageKey, session }: PostitRoomProps & { storageKey: string }) {
+function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }: PostitRoomProps & { storageKey: string }) {
   const [anchor, setAnchor] = useState<PostitAnchor>()
   const [text, setText] = useState('')
   const [noteType, setNoteType] = useState<NoteType>('guestbook')
@@ -359,6 +360,23 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session }: Posti
   const [notes, setNotes] = useState(() => session
     ? ((Array.isArray(initialLayout?.postits) ? initialLayout.postits : []) as SavedPostit[]).map(fromSavedPostit)
     : readNotes(storageKey))
+  useEffect(() => {
+    if (session) return
+    function syncNotes(event: StorageEvent) {
+      if (event.storageArea === window.localStorage && (event.key === storageKey || event.key === null)) {
+        setNotes(readNotes(storageKey))
+      }
+    }
+    window.addEventListener('storage', syncNotes)
+    return () => window.removeEventListener('storage', syncNotes)
+  }, [session, storageKey])
+
+  const publishPostit = useRef<((postitId: string) => void) | null>(null)
+  const receivePostit = useCallback((note: SavedPostit) => {
+    setNotes((current) => current.some((item) => item.id === note.postitId)
+      ? current : [...current, fromSavedPostit(note)])
+  }, [])
+
   const [previewNoteId, setPreviewNoteId] = useState<RoomNote['id']>()
   const [storageError, setStorageError] = useState(false)
   const [serverError, setServerError] = useState('')
@@ -449,14 +467,17 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session }: Posti
         const note = await createPostit(session, layout.layoutId, {
           type: noteType, anchor, text: trimmedText, color: 'yellow', proposal: draftProposal,
         })
-        setNotes((current) => [...current.filter((item) => item.id !== note.postitId), fromSavedPostit(note)])
+        receivePostit(note)
+        publishPostit.current?.(note.postitId)
         closeEditor()
       })
       return
     }
 
-    const id = notes.reduce((latest, note) => typeof note.id === 'number' ? Math.max(latest, note.id) : latest, 0) + 1
-    const updatedNotes = [...notes, { id, type: noteType, anchor, text: trimmedText, proposal: draftProposal }]
+    const latestNotes = new Map([...readNotes(storageKey), ...notes].map((note) => [note.id, note]))
+    const currentNotes = Array.from(latestNotes.values())
+    const id = currentNotes.reduce((latest, note) => typeof note.id === 'number' ? Math.max(latest, note.id) : latest, 0) + 1
+    const updatedNotes = [...currentNotes, { id, type: noteType, anchor, text: trimmedText, proposal: draftProposal }]
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(updatedNotes))
       setStorageError(false)
@@ -606,11 +627,14 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session }: Posti
                   {surface}
                 </PostitLayer>
               )}
-              wrapFloor={(surface) => (
-                <group onClick={pickDestination} onPointerMove={followFloor} onPointerOut={() => setHoverDestination(undefined)}>
-                  {surface}
-                </group>
-              )}
+              wrapFloor={(surface) => {
+                const floor = (
+                  <group onClick={pickDestination} onPointerMove={followFloor} onPointerOut={() => setHoverDestination(undefined)}>
+                    {surface}
+                  </group>
+                )
+                return visit ? <VisitPresence connection={visit} publish={publishPostit} onPostit={receivePostit}>{floor}</VisitPresence> : floor
+              }}
               furniture={
                 <>
                   {furniture.map((item) => (

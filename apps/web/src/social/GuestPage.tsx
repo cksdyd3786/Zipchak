@@ -1,14 +1,17 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import layoutSample from '@schema/fixtures/layout.sample.json'
 import roomSample from '@schema/fixtures/room.sample.json'
 import { RoomScene } from '../scene/RoomScene'
-import type { RoomData } from '../types/schema'
+import type { FurnitureLayout, RoomData } from '../types/schema'
 import { loadGuestInvite, type GuestInvite } from './inviteApi'
 import { PostitRoom } from './PostitLayer'
+import { VisitPresence } from './VisitPresence'
 import './guestPage.css'
 
-export function GuestPage({ invite, signupUrl, connection }: {
+export function GuestPage({ invite, signupUrl, connection, localPreview = false }: {
   invite: GuestInvite
   signupUrl?: string
+  localPreview?: boolean
   connection?: { apiUrl: string; inviteToken: string }
 }) {
   const [draft, setDraft] = useState('')
@@ -58,6 +61,8 @@ export function GuestPage({ invite, signupUrl, connection }: {
     )
   }
 
+  const visit = invite.layout ? { layoutId: invite.layout.layoutId, token: connection?.inviteToken ?? "test", nickname, demo: !connection } : undefined
+
   return (
     <main className="guest-page guest-room">
       <header className="guest-room__header">
@@ -71,10 +76,12 @@ export function GuestPage({ invite, signupUrl, connection }: {
       </header>
       <div className="guest-room__scene">
         {connection && invite.layout ? (
-          <PostitRoom room={invite.room} layout={invite.layout} session={{
+          <PostitRoom room={invite.room} layout={invite.layout} visit={visit} session={{
             ...connection, role: 'guest', permission: invite.permission,
           }} />
-        ) : <RoomScene room={invite.room} layout={invite.layout} />}
+        ) : localPreview && invite.layout && invite.permission === 'postit' ? (
+          <PostitRoom room={invite.room} layout={invite.layout} visit={visit} />
+        ) : <RoomScene room={invite.room} layout={invite.layout} wrapFloor={visit ? (floor) => <VisitPresence connection={visit}>{floor}</VisitPresence> : undefined} />}
       </div>
     </main>
   )
@@ -136,9 +143,9 @@ export default function GuestPreview() {
 
   switch (path) {
     case '/v/demo':
-      return <GuestPage invite={{ status: 'ready', room, permission: 'view' }} />
+      return <GuestPage invite={{ status: 'ready', room, layout: layoutSample as FurnitureLayout, permission: 'view' }} />
     case '/v/demo-postit':
-      return <GuestPage invite={{ status: 'ready', room, permission: 'postit' }} />
+      return <GuestPage invite={{ status: 'ready', room, layout: layoutSample as FurnitureLayout, permission: 'postit' }} />
     case '/v/expired':
       return <GuestPage invite={{ status: 'expired' }} />
     default:
