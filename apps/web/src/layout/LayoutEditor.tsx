@@ -13,7 +13,19 @@ const VALIDATE_DEBOUNCE_MS = 500
 
 const btn = { padding: '8px 12px', marginRight: 6, background: '#33343b', color: '#eee', border: '1px solid #555', borderRadius: 6, cursor: 'pointer', fontSize: 14 } as const
 
-export function LayoutEditor({ room, initialLayout, onSave }: { room: RoomData; initialLayout: FurnitureLayout; onSave?: (l: FurnitureLayout) => void }) {
+export function LayoutEditor({
+  room,
+  initialLayout,
+  onSave,
+  budget: initialBudget = null,
+}: {
+  room: RoomData
+  initialLayout: FurnitureLayout
+  onSave?: (l: FurnitureLayout) => void
+  /** M3-6 예산 (원). AI 배치 질문에서 넣은 값이 이어진다 */
+  budget?: number | null
+}) {
+  const [budget, setBudget] = useState<number | null>(initialBudget)
   const { layout, selectedId, draggingId, setLayout, rotate, remove, add, replace, select } = useLayoutStore()
   const [seq, setSeq] = useState(1)
 
@@ -110,7 +122,7 @@ export function LayoutEditor({ room, initialLayout, onSave }: { room: RoomData; 
 
       {/* 오른쪽: 마켓 (M3-5) */}
       {catalog.length > 0 && (
-        <MarketPanel room={room} layout={layout} catalog={catalog} selectedId={selectedId} onSelect={select} onReplace={replace} onAdd={add} />
+        <MarketPanel room={room} layout={layout} catalog={catalog} selectedId={selectedId} onSelect={select} onReplace={replace} onAdd={add} budget={budget} onBudgetChange={setBudget} />
       )}
 
       {/* 아래: 선택한 가구 도구 + 저장 */}

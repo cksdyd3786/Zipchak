@@ -56,12 +56,14 @@ export function RecommendFlow({ room }: { room: RoomData }) {
   }, [])
 
   const allAnswered = !!questions && questions.every((q) => answers[q.id])
+  // M3-6: 질문 화면에서 넣은 예산을 마켓까지 이어 준다
+  const budgetDigits = budget.replace(/[^0-9]/g, '')
+  const budgetWon = budgetDigits === '' ? null : Number(budgetDigits)
   const submit = async () => {
     setLoading(true)
     setError('')
     try {
-      const won = budget.trim() === '' ? null : Number(budget.replace(/,/g, ''))
-      setLayouts(await recommendLayouts(room, { answers, budget: Number.isFinite(won) ? won : null }))
+      setLayouts(await recommendLayouts(room, { answers, budget: budgetWon }))
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -78,7 +80,7 @@ export function RecommendFlow({ room }: { room: RoomData }) {
           <span style={{ color: '#aaa', marginLeft: 12, fontFamily: 'sans-serif', fontSize: 13 }}>{picked.title} · 끌어서 미세 조정 후 저장</span>
         </div>
         <div style={{ flex: 1, minHeight: 0 }}>
-          <LayoutEditor key={picked.layoutId} room={room} initialLayout={picked} />
+          <LayoutEditor key={picked.layoutId} room={room} initialLayout={picked} budget={budgetWon} />
         </div>
       </div>
     )
