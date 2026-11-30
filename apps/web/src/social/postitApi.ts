@@ -54,16 +54,21 @@ function layoutPath(layoutId: string) {
   return `/layouts/${encodeURIComponent(layoutId)}`
 }
 
-async function request<T>(session: PostitSession, path: string, method: 'POST' | 'PUT', body?: object): Promise<T> {
+async function request<T>(session: PostitSession, path: string, method: 'GET' | 'POST' | 'PUT', body?: object, signal?: AbortSignal): Promise<T> {
   const headers = new Headers(session.role === 'owner'
     ? { Authorization: `Bearer ${session.accessToken}` }
     : { 'X-Invite-Token': session.inviteToken })
   if (body) headers.set('Content-Type', 'application/json')
   const response = await fetch(`${session.apiUrl.replace(/\/$/, '')}${path}`, {
-    method, headers, body: body ? JSON.stringify(body) : undefined,
+    method, headers, signal, body: body ? JSON.stringify(body) : undefined,
   })
   if (!response.ok) throw new PostitApiError(response.status)
   return response.json()
+}
+
+export async function loadSavedPostits(session: PostitSession, layoutId: string, signal: AbortSignal) {
+  const layout = await request<{ postits: SavedPostit[] }>(session, layoutPath(layoutId), 'GET', undefined, signal)
+  return layout.postits
 }
 
 export function createPostit(session: PostitSession, layoutId: string, draft: PostitDraft) {
