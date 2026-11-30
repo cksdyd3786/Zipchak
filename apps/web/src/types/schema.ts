@@ -102,5 +102,34 @@ export interface FurnitureLayout {
   roomId: string
   title: string
   placements: Placement[]
+  /** 엔진이 채우는 읽기 전용 영역 (필요한 필드만) */
+  analysis?: {
+    score: number
+    scoreBreakdown?: Record<string, number>
+    violations?: { code: string; instanceId: string; message: string }[]
+    reasons?: string[]
+    missingCategories?: string[]
+    [key: string]: unknown
+  } | null
+  [key: string]: unknown
+}
+
+// MarketFurnitureItem (market-furniture-item.schema.json) 중 웹에서 쓰는 부분
+export interface MarketFurnitureItem {
+  schemaVersion: '1.0'
+  itemId: string
+  category: string
+  name: string
+  brand: string
+  market: string
+  purchaseUrl: string
+  affiliateUrl?: string | null
+  price: { amount: number; currency: 'KRW' }
+  dimensions: Dimensions
+  clearance: { front: number; back: number; left: number; right: number }
+  asset: { glbUrl: string | null; thumbnailUrl: string | null; assetFidelity?: string; originAtFootprintCenter?: boolean }
+  status: string
+  verifiedAt: string
+  color?: string | null
   [key: string]: unknown
 }
