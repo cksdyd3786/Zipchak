@@ -1,8 +1,8 @@
 // M3-5 마켓 패널: 골라야 할 가구·부족 가구·자투리 공간 → '들어가는 상품' → 놓아보기 → 구매
-import { useMemo, type CSSProperties, type ReactNode } from 'react'
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { logEvent } from '../lib/api'
 import type { FurnitureLayout, MarketFurnitureItem, Placement, RoomData } from '../types/schema'
-import { fitsForSlot, slotsOf, totalPrice } from './fit'
+import { fitsForSlot, maxPriceForSlot, slotsOf, splitByBudget, totalPrice } from './fit'
 
 const CAT_LABEL: Record<string, string> = {
   bed: '침대', desk: '책상', chair: '의자', storage: '수납장', shelf: '선반', table: '테이블',
@@ -30,6 +30,9 @@ export interface MarketPanelProps {
   onReplace: (instanceId: string, p: Placement) => void
   /** 자투리 공간 등 새 자리에 상품을 추가한다 */
   onAdd: (p: Placement) => void
+  /** M3-6 예산 (원). null이면 제한 없음 */
+  budget: number | null
+  onBudgetChange: (b: number | null) => void
 }
 
 function buy(item: MarketFurnitureItem, room: RoomData, layout: FurnitureLayout) {
@@ -37,27 +40,36 @@ function buy(item: MarketFurnitureItem, room: RoomData, layout: FurnitureLayout)
   window.open(item.affiliateUrl || item.purchaseUrl, '_blank', 'noopener,noreferrer')
 }
 
-function ItemCard({ item, badge, children }: { item: MarketFurnitureItem; badge?: string; children?: ReactNode }) {
+function ItemCard({ item, badge, dim, children }: { item: MarketFurnitureItem; badge?: string; dim?: boolean; children?: ReactNode }) {
   const d = item.dimensions
   return (
-    <div style={S.item}>
+    <div style={{ ...S.item, opacity: dim ? 0.5 : 1 }}>
       <div style={{ fontWeight: 600 }}>{item.name}</div>
       <div style={{ color: '#aaa', marginTop: 2 }}>
         {item.brand} · {d.width}×{d.depth}×{d.height}mm
         {badge && <span style={S.badge}>{badge}</span>}
       </div>
-      <div style={{ marginTop: 4, fontWeight: 700 }}>{won(item.price.amount)}</div>
+      <div style={{ marginTop: 4, fontWeight: 700 }}>
+        {won(item.price.amount)}
+        {dim && <span style={{ ...S.badge, background: '#ff6b6b33', color: '#ff9b9b' }}>예산 초과</span>}
+      </div>
       {children}
     </div>
   )
 }
 
-export function MarketPanel({ room, layout, catalog, selectedId, onSelect, onReplace, onAdd }: MarketPanelProps) {
+export function MarketPanel({ room, layout, catalog, selectedId, onSelect, onReplace, onAdd, budget, onBudgetChange }: MarketPanelProps) {
+  const [showOver, setShowOver] = useState(false)
   const byId = useMemo(() => new Map(catalog.map((c) => [c.itemId, c])), [catalog])
   const slots = slotsOf(layout)
   const chosen = layout.placements.filter((p) => p.catalogItemId && byId.has(p.catalogItemId))
   const selected = layout.placements.find((p) => p.instanceId === selectedId && p.source !== 'existing' && !p.locked)
-  const fits = useMemo(() => (selected ? fitsForSlot(room, layout, selected, catalog) : []), [room, layout, selected, catalog])
+  const allFits = useMemo(() => (selected ? fitsForSlot(room, layout, selected, catalog) : []), [room, layout, selected, catalog])
+  const total = totalPrice(layout, catalog)
+  // M3-6: 이 자리에 쓸 수 있는 돈 = 예산 − 다른 자리 상품 합계
+  const slotMax = selected ? maxPriceForSlot(layout, catalog, budget, selected.instanceId) : Infinity
+  const { within: fits, over } = splitByBudget(allFits, slotMax)
+  const overBudget = budget != null && total > budget
   const verifiedAt = catalog.reduce((m, c) => (c.verifiedAt > m ? c.verifiedAt : m), '')
   const missing = layout.analysis?.missingCategories ?? []
   const deadSpaces = (layout.analysis?.deadSpaces ?? []) as {
@@ -68,7 +80,34 @@ export function MarketPanel({ room, layout, catalog, selectedId, onSelect, onRep
     <div style={S.panel}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
         <b style={{ fontSize: 15 }}>🛒 마켓</b>
-        <span>합계 <b>{won(totalPrice(layout, catalog))}</b></span>
+        <span>합계 <b style={{ color: overBudget ? '#ff6b6b' : undefined }}>{won(total)}</b></span>
+      </div>
+      {/* M3-6 예산 */}
+      <div style={{ marginTop: 8 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          예산
+          <input
+            value={budget ?? ''}
+            onChange={(e) => {
+              const v = e.target.value.replace(/[^0-9]/g, '')
+              onBudgetChange(v === '' ? null : Number(v))
+            }}
+            placeholder="제한 없음"
+            inputMode="numeric"
+            style={{ width: 110, padding: 4, background: '#26272d', color: '#eee', border: '1px solid #444', borderRadius: 4 }}
+          />
+          원
+        </label>
+        {budget != null && (
+          <>
+            <div style={{ marginTop: 6, height: 6, borderRadius: 3, background: '#33343b', overflow: 'hidden' }}>
+              <div style={{ width: `${Math.min(100, (total / Math.max(budget, 1)) * 100)}%`, height: '100%', background: overBudget ? '#ff6b6b' : '#8fd19e' }} />
+            </div>
+            <div style={{ marginTop: 4, color: overBudget ? '#ff6b6b' : '#8fd19e' }}>
+              {overBudget ? `예산을 ${won(total - budget)} 넘었어요` : `남은 예산 ${won(budget - total)}`}
+            </div>
+          </>
+        )}
       </div>
       {verifiedAt && <div style={{ color: '#888', fontSize: 11, marginTop: 2 }}>가격은 {verifiedAt} 기준</div>}
 
@@ -93,7 +132,8 @@ export function MarketPanel({ room, layout, catalog, selectedId, onSelect, onRep
         const c = { x: Math.round((Math.min(...xs) + Math.max(...xs)) / 2), z: Math.round((Math.min(...zs) + Math.max(...zs)) / 2) }
         const cands = catalog.filter(
           (it) => (ds.suggestedCategories ?? []).includes(it.category) &&
-            it.dimensions.width <= (ds.maxBox.width ?? 0) && it.dimensions.depth <= (ds.maxBox.depth ?? 0),
+            it.dimensions.width <= (ds.maxBox.width ?? 0) && it.dimensions.depth <= (ds.maxBox.depth ?? 0) &&
+            (budget == null || it.price.amount <= budget - total),
         )
         return (
           <div key={ds.id} style={{ ...S.item, borderStyle: 'dashed' }}>
@@ -115,12 +155,14 @@ export function MarketPanel({ room, layout, catalog, selectedId, onSelect, onRep
         <>
           <div style={S.h}>
             {CAT_LABEL[selected.category] ?? selected.category} 자리에 들어가는 상품 {fits.length}개
+            {budget != null && Number.isFinite(slotMax) && <> · {won(Math.max(0, slotMax))} 이하</>}
           </div>
-          {fits.length === 0 && <div style={{ color: '#888', marginTop: 6 }}>이 자리에 들어가는 상품이 없어요. 가구를 옮겨 보세요</div>}
-          {fits.slice(0, 8).map((f) => {
+          {allFits.length === 0 && <div style={{ color: '#888', marginTop: 6 }}>이 자리에 들어가는 상품이 없어요. 가구를 옮겨 보세요</div>}
+          {allFits.length > 0 && fits.length === 0 && <div style={{ color: '#888', marginTop: 6 }}>예산 안에 들어가는 상품이 없어요</div>}
+          {[...fits.slice(0, 8), ...(showOver ? over : [])].map((f) => {
             const on = selected.catalogItemId === f.item.itemId
             return (
-              <ItemCard key={f.item.itemId} item={f.item} badge={`여유 좌 ${f.margin.left} · 우 ${f.margin.right}mm`}>
+              <ItemCard key={f.item.itemId} item={f.item} badge={`여유 좌 ${f.margin.left} · 우 ${f.margin.right}mm`} dim={f.item.price.amount > slotMax}>
                 {on ? (
                   <button style={S.buy} onClick={() => buy(f.item, room, layout)}>구매하러 가기 ↗</button>
                 ) : (
@@ -137,6 +179,11 @@ export function MarketPanel({ room, layout, catalog, selectedId, onSelect, onRep
               </ItemCard>
             )
           })}
+          {over.length > 0 && (
+            <button style={S.btn} onClick={() => setShowOver((v) => !v)}>
+              {showOver ? '예산 넘는 상품 숨기기' : `예산 넘는 상품 ${over.length}개 보기`}
+            </button>
+          )}
         </>
       )}
 

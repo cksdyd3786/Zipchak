@@ -68,3 +68,25 @@ describe('slotsOf / totalPrice', () => {
     expect(totalPrice(layout([placeInSlot(slot, micke)]), catalog)).toBe(micke.price.amount)
   })
 })
+
+describe('크기가 더 큰 상품 (앵커 바꾸기)', () => {
+  // 왼쪽 아래 모서리 침대 자리: 회전 180(정면 −Z, 등은 아래쪽 벽 z=4800), 1100×2000 → 바닥 x 0~1100, z 2800~4800
+  // (위쪽 모서리는 라디에이터가 있어서 아래쪽으로)
+  const bedSlot: Placement = {
+    instanceId: 'slot_bed', source: 'custom', catalogItemId: null, category: 'bed',
+    dimensions: { width: 1100, depth: 2000, height: 450 }, position: { x: 550, z: 3800 }, rotationDeg: 180, locked: false,
+  }
+  const big = catalog.find((c) => c.itemId === 'cat_bed_vevelstad_1200')! // 1260×2070
+
+  it('기본(뒷면 고정·폭 가운데)이면 왼쪽 벽(x=0)을 뚫는다', () => {
+    const p = placeInSlot(bedSlot, big)
+    expect(p.position.x - big.dimensions.width / 2).toBeLessThan(0)
+  })
+
+  it('fitsForSlot은 벽 쪽 면을 붙여서라도 넣는다 → 바닥 x 0~1260, 등은 z=4800', () => {
+    const fit = fitsForSlot(room, layout([bedSlot]), bedSlot, catalog).find((f) => f.item.itemId === big.itemId)
+    expect(fit).toBeDefined()
+    expect(fit!.placement.position.x - big.dimensions.width / 2).toBe(0)
+    expect(fit!.placement.position.z + big.dimensions.depth / 2).toBe(4800)
+  })
+})

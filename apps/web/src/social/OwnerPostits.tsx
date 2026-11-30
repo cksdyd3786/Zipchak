@@ -1,6 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
 import type { FurnitureLayout, RoomData } from '../types/schema'
-import { InvitePanel } from './InvitePanel'
 import { PostitRoom } from './PostitLayer'
 import { socialApiUrl } from './postitApi'
 
@@ -97,9 +96,6 @@ export function OwnerPostits({ room, layout }: { room: RoomData; layout: Furnitu
     })
   }
 
-  const latestLayout = saved?.layouts.reduce<FurnitureLayout | undefined>((latest, item) =>
-    !latest || String(item.createdAt) > String(latest.createdAt) ? item : latest, undefined)
-
   return (
     <div className="postit-owner">
       <div className="postit-owner__tools">
@@ -124,12 +120,6 @@ export function OwnerPostits({ room, layout }: { room: RoomData; layout: Furnitu
               <button type="button" disabled={busy} onClick={() => void run('배치안을 저장하지 못했어요.', () => saveLayout(saved.room))}>현재 배치 저장</button>
             )}
             {saved && <button type="button" disabled={busy} onClick={() => openRoom(saved.room.roomId)}>새로 불러오기</button>}
-            {saved && selected?.layoutId === latestLayout?.layoutId && selected && (
-              <details key={saved.room.roomId}>
-                <summary>친구 초대</summary>
-                <InvitePanel apiUrl={socialApiUrl} roomId={saved.room.roomId} accessToken={session.token} />
-              </details>
-            )}
           </>
         )}
         {error && <p role="alert">{error}</p>}

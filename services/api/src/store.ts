@@ -3,6 +3,18 @@
 // 넣고 꺼낼 때 복사본을 돌려줘서, 라우트가 받은 객체를 고쳐도 저장된 값이 바뀌지 않게 한다.
 import type { FurnitureLayout, RoomData } from "./types.js";
 
+/** 초대 (M5-1). layoutId 는 만들 때의 최신 배치안으로 고정된다. 시간은 ISO 8601 UTC. */
+export interface Invite {
+  inviteToken: string;
+  roomId: string;
+  layoutId: string;
+  permission: "view" | "postit";
+  /** 만든 사람(방 주인) userId */
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
 export interface Store {
   createRoom(room: RoomData): Promise<RoomData>;
   getRoom(roomId: string): Promise<RoomData | undefined>;
@@ -13,11 +25,16 @@ export interface Store {
   listLayoutsByRoom(roomId: string): Promise<FurnitureLayout[]>;
   /** expectedVersion 이 저장된 version 과 같을 때만 바꾼다. 다르면 { conflict: 저장된 version } */
   updateLayout(layout: FurnitureLayout, expectedVersion: number): Promise<{ layout: FurnitureLayout } | { conflict: number }>;
+
+  createInvite(invite: Invite): Promise<Invite>;
+  /** 만료 여부는 보지 않는다 — 판단은 호출하는 쪽(410) */
+  getInvite(inviteToken: string): Promise<Invite | undefined>;
 }
 
 export class MemoryStore implements Store {
   private rooms = new Map<string, RoomData>();
   private layouts = new Map<string, FurnitureLayout>();
+  private invites = new Map<string, Invite>();
 
   async createRoom(room: RoomData) {
     this.rooms.set(room.roomId, structuredClone(room));
@@ -53,5 +70,15 @@ export class MemoryStore implements Store {
     if (current.version !== expectedVersion) return { conflict: current.version };
     this.layouts.set(layout.layoutId, structuredClone(layout));
     return { layout: structuredClone(layout) };
+  }
+
+  async createInvite(invite: Invite) {
+    this.invites.set(invite.inviteToken, structuredClone(invite));
+    return structuredClone(invite);
+  }
+
+  async getInvite(inviteToken: string) {
+    const invite = this.invites.get(inviteToken);
+    return invite && structuredClone(invite);
   }
 }

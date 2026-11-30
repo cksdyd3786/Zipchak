@@ -311,18 +311,6 @@
   gap: .6rem;
 }
 
-.postit-owner__tools details {
-  position: relative;
-  z-index: 2;
-}
-
-.postit-owner__tools details > :not(summary) {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  width: min(22rem, 90vw);
-}
-
 .postit-owner > .postit-page {
   flex: 1;
   min-height: 0;

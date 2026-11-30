@@ -114,16 +114,30 @@ describe("loadConfig", () => {
       port: 4000,
       corsOrigins: ["http://localhost:5173"],
       engineUrl: "http://localhost:8000",
+      publicWebUrl: "http://localhost:5173",
     });
+    expect(loadConfig({})).not.toHaveProperty("publicApiUrl");
   });
 
   it("환경변수 반영 + 잘못된 값은 시작 시 에러", () => {
-    expect(loadConfig({ PORT: "5000", CORS_ORIGIN: "http://a.test, http://b.test", ENGINE_URL: "http://e.test/" })).toEqual({
+    expect(
+      loadConfig({
+        PORT: "5000",
+        CORS_ORIGIN: "http://a.test, http://b.test",
+        ENGINE_URL: "http://e.test/",
+        PUBLIC_WEB_URL: "https://web.test/",
+        PUBLIC_API_URL: "https://api.test/",
+      }),
+    ).toEqual({
       port: 5000,
       corsOrigins: ["http://a.test", "http://b.test"],
       engineUrl: "http://e.test",
+      publicWebUrl: "https://web.test",
+      publicApiUrl: "https://api.test",
     });
     expect(() => loadConfig({ PORT: "abc" })).toThrow(/PORT/);
     expect(() => loadConfig({ ENGINE_URL: "not a url" })).toThrow(/ENGINE_URL/);
+    expect(() => loadConfig({ PUBLIC_WEB_URL: "not a url" })).toThrow(/PUBLIC_WEB_URL/);
+    expect(() => loadConfig({ PUBLIC_API_URL: "not a url" })).toThrow(/PUBLIC_API_URL/);
   });
 });
