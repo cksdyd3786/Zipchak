@@ -9,7 +9,7 @@ import { authRouter } from "./routes/auth.js";
 import { catalogRouter } from "./routes/catalog.js";
 import { invitesRouter } from "./routes/invites.js";
 import { internalRouter, postitsRouter } from "./routes/postits.js";
-import { recommendRouter } from "./routes/recommend.js";
+import { recommendRouter, savedOrTemplateLookup } from "./routes/recommend.js";
 import { roomsRouter } from "./routes/rooms.js";
 import { templatesRouter } from "./routes/templates.js";
 import { MemoryStore, type Store } from "./store.js";
@@ -52,8 +52,8 @@ export function createApp({ config = loadConfig(), catalog, extraRoutes, engine,
   app.use(templatesRouter()); // M1-3
   app.use(catalogRouter(catalog)); // M3-1 (DB 적재는 #14 후속)
   const engineClient = engine ?? createEngineClient(config.engineUrl);
-  app.use(recommendRouter({ engine: engineClient, catalog })); // M2-1 엔진 프록시
-  app.use(roomsRouter(store)); // M0-2 방·배치안 저장 (메모리, Postgres 는 후속) + M5-1 게스트 읽기
+  app.use(recommendRouter({ engine: engineClient, catalog, findRoom: savedOrTemplateLookup(store) })); // M2-1 엔진 프록시 (템플릿 + 내 저장된 방)
+  app.use(roomsRouter(store)); // M0-2 방·배치안 저장 (DATABASE_URL 이 있으면 Postgres, 없으면 메모리) + M5-1 게스트 읽기
   app.use(invitesRouter(store, config)); // M5-1 초대 링크·QR
   app.use(postitsRouter({ store, engine: engineClient, catalog })); // M5-2 포스트잇 + 제안 미리보기
   app.use(internalRouter({ store, internalToken: config.realtimeInternalToken })); // M5-2 실시간 서버 전용

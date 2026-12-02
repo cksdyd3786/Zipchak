@@ -5,7 +5,7 @@
 //   단, 실제 사용자 ID 모양(user_+ULID) 토큰은 사칭 방지로 항상 401. false 면 401. 기본값: production=false, 그 밖=true (config.ts)
 // 게스트(X-Invite-Token)는 guest.ts 가 따로 처리한다.
 import { createHash } from "node:crypto";
-import type { RequestHandler, Response } from "express";
+import type { Request, RequestHandler, Response } from "express";
 import jwt from "jsonwebtoken";
 import type { Config } from "./config.js";
 import { AppError } from "./errors.js";
@@ -51,17 +51,26 @@ export function verifyAccessToken(token: string, secret: string): AuthUser | und
 
 /** Bearer 토큰이 없거나 검증에 실패하면 401. 통과하면 res.locals.user 에 넣는다. */
 export const requireUser: RequestHandler = (req, res, next) => {
+  try {
+    res.locals.user = authenticate(req);
+    next();
+  } catch (err) {
+    next(err);
+  }
+};
+
+/** requireUser 와 같은 규칙으로 요청의 Bearer 를 검증한다. 없거나 틀리면 401 AppError 를 던진다 (미들웨어 밖에서 필요할 때만 확인하는 경로용) */
+export function authenticate(req: Request): AuthUser {
   const header = req.get("authorization") ?? "";
   const match = /^Bearer\s+(\S+)\s*$/i.exec(header);
-  if (!match) return next(new AppError("UNAUTHORIZED", 401, "로그인이 필요합니다"));
+  if (!match) throw new AppError("UNAUTHORIZED", 401, "로그인이 필요합니다");
   const settings = req.app.locals.auth as AuthSettings | undefined;
-  if (!settings) return next(new Error("app.locals.auth 가 없습니다 (createApp 으로 만든 앱이 아님)"));
+  if (!settings) throw new Error("app.locals.auth 가 없습니다 (createApp 으로 만든 앱이 아님)");
   const user =
     verifyAccessToken(match[1], settings.jwtSecret) ?? (settings.allowDemoAuth && !REAL_USER_ID.test(match[1]) ? userFromToken(match[1]) : undefined);
-  if (!user) return next(new AppError("UNAUTHORIZED", 401, "로그인 토큰이 올바르지 않거나 만료되었습니다"));
-  res.locals.user = user;
-  next();
-};
+  if (!user) throw new AppError("UNAUTHORIZED", 401, "로그인 토큰이 올바르지 않거나 만료되었습니다");
+  return user;
+}
 
 export function currentUser(res: Response): AuthUser {
   const user = res.locals.user as AuthUser | undefined;

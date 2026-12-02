@@ -1,13 +1,15 @@
 // M2-1 엔진 프록시 — GET /questions, POST /rooms/:roomId/recommend (docs/openapi.yaml)
 //
-// 지금 범위 (#13 방·배치안 저장 전):
-// - 방은 템플릿(fixtures/templates)에서 roomId 로 찾는다. 저장된 방(POST /rooms)은 #13 이후 findRoom 을 바꿔 끼운다.
-// - 추천 결과는 아직 저장하지 않고 돌려주기만 한다 (저장은 #13).
+// - 방 찾기(findRoom): 템플릿(fixtures/templates)이면 인증 없이 그대로. 아니면 저장된 방(POST /rooms, M0-2) 중 Bearer 사용자의 방만 —
+//   남의 방·없는 방·토큰 없음은 404, 토큰이 있는데 틀리면 401. app.ts 가 savedOrTemplateLookup 을 넘긴다.
+// - 추천 결과는 아직 저장하지 않고 돌려주기만 한다.
 // - 엔진이 죽으면 502 ENGINE_UNAVAILABLE. "템플릿별 기본 배치안" 폴백은 기본 배치안 데이터가 생기면 붙인다.
 import { Router, type RequestHandler } from "express";
+import { authenticate, type AuthUser } from "../auth.js";
 import { unavailable, type EngineClient } from "../engine.js";
 import { AppError } from "../errors.js";
 import { formatIssues, validate } from "../schema.js";
+import type { Store } from "../store.js";
 import type { MarketFurnitureItem, RoomData } from "../types.js";
 import { filterCatalog, loadCatalog } from "./catalog.js";
 import { loadTemplates } from "./templates.js";
@@ -25,7 +27,11 @@ export interface RecommendBody {
   budget?: number | null;
 }
 
-export type FindRoom = (roomId: string) => RoomData | undefined;
+/**
+ * roomId → 엔진에 넘길 방. 없으면(또는 볼 수 없으면) undefined → 404.
+ * currentUser() 는 필요할 때만 부른다 — Authorization 이 없으면 undefined, 있으면 검증해서 틀리면 401 을 던진다.
+ */
+export type FindRoom = (roomId: string, currentUser: () => AuthUser | undefined) => RoomData | undefined | Promise<RoomData | undefined>;
 
 export interface RecommendRouterOptions {
   engine: EngineClient;
@@ -49,7 +55,7 @@ export function recommendRouter({ engine, findRoom, catalog = loadCatalog() }: R
     "/rooms/:roomId/recommend",
     asyncHandler(async (req, res) => {
       const body = parseRecommendBody(req.body);
-      const room = lookup(req.params.roomId);
+      const room = await lookup(req.params.roomId, () => (req.get("authorization") ? authenticate(req) : undefined));
       if (!room) throw new AppError("NOT_FOUND", 404, "방을 찾을 수 없습니다", { roomId: req.params.roomId });
 
       const result = await engine.post("/v1/layouts:recommend", { room, ...body, catalog: available });
@@ -62,6 +68,19 @@ export function recommendRouter({ engine, findRoom, catalog = loadCatalog() }: R
 export function templateLookup(templates: RoomData[]): FindRoom {
   const byId = new Map(templates.map((t) => [t.roomId, t]));
   return (roomId) => byId.get(roomId);
+}
+
+/** 템플릿 먼저, 아니면 저장된 방 중 요청한 사용자의 방만 (남의 방은 없는 방처럼 undefined → 404) */
+export function savedOrTemplateLookup(store: Store, templates: RoomData[] = loadTemplates()): FindRoom {
+  const fromTemplates = templateLookup(templates);
+  return async (roomId, currentUser) => {
+    const template = fromTemplates(roomId, currentUser);
+    if (template) return template;
+    const user = currentUser();
+    if (!user) return undefined;
+    const room = await store.getRoom(roomId);
+    return room && room.ownerId === user.userId ? room : undefined;
+  };
 }
 
 /**
