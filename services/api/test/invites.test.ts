@@ -1,4 +1,4 @@
-// M5-1 초대 링크·QR (API 쪽). 메모리 저장소 + 임시 Bearer 인증(#12 전) + 게스트 X-Invite-Token.
+// M5-1 초대 링크·QR (API 쪽). 메모리 저장소 + 데모 Bearer 인증(ALLOW_DEMO_AUTH 기본 true) + 게스트 X-Invite-Token.
 import { join } from "node:path";
 import QRCode from "qrcode";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

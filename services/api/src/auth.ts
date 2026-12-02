@@ -1,9 +1,13 @@
-// 임시 인증 (#12 로그인 전). Authorization: Bearer <토큰> 이 있어야 하고, 토큰 값으로 사용자를 정한다.
-// - 토큰이 없으면 401 UNAUTHORIZED (Mock 서버와 같은 동작이라 iOS·웹이 그대로 붙는다)
-// - "user_..." 이면 그대로 userId, 짧은 영숫자면 "user_<토큰>", 그 밖(긴 JWT 등)은 해시로 userId 를 만든다
-// #12(M0-1)에서 이 파일의 userFromToken 만 JWT 검증으로 바꾼다.
+// 주인 인증 (M0-1). Authorization: Bearer <JWT> 를 HS256 으로 검증한다.
+// - 토큰이 없으면 401 UNAUTHORIZED
+// - JWT 검증 성공 → 그 사용자 (sub = userId, name = displayName)
+// - 실패했을 때 ALLOW_DEMO_AUTH=true 면 예전 임시 규칙(userFromToken)으로 받아 준다 — 웹·iOS 의 "Bearer demo" 용.
+//   false 면 401. 기본값: production=false, 그 밖=true (config.ts)
+// 게스트(X-Invite-Token)는 guest.ts 가 따로 처리한다.
 import { createHash } from "node:crypto";
 import type { RequestHandler, Response } from "express";
+import jwt from "jsonwebtoken";
+import type { Config } from "./config.js";
 import { AppError } from "./errors.js";
 
 export interface AuthUser {
@@ -11,6 +15,10 @@ export interface AuthUser {
   displayName: string;
 }
 
+/** createApp 이 app.locals.auth 에 넣는다 */
+export type AuthSettings = Pick<Config, "jwtSecret" | "allowDemoAuth">;
+
+/** 임시 규칙 (ALLOW_DEMO_AUTH=true 일 때만): "user_..." 이면 그대로, 짧은 영숫자면 "user_<토큰>", 그 밖은 해시 */
 export function userFromToken(token: string): AuthUser {
   if (token.startsWith("user_")) return { userId: token, displayName: token };
   if (/^[A-Za-z0-9_-]{1,40}$/.test(token)) return { userId: `user_${token}`, displayName: token };
@@ -18,12 +26,37 @@ export function userFromToken(token: string): AuthUser {
   return { userId: `user_${hash}`, displayName: `user_${hash}` };
 }
 
-/** Bearer 토큰이 없으면 401. 있으면 res.locals.user 에 넣는다. */
+export function signAccessToken(user: AuthUser, config: Pick<Config, "jwtSecret" | "jwtExpiresIn">): string {
+  return jwt.sign({ name: user.displayName }, config.jwtSecret, {
+    algorithm: "HS256",
+    subject: user.userId,
+    expiresIn: config.jwtExpiresIn as jwt.SignOptions["expiresIn"],
+  });
+}
+
+/** 서명·만료·sub 모양까지 맞으면 사용자, 아니면 undefined */
+export function verifyAccessToken(token: string, secret: string): AuthUser | undefined {
+  try {
+    const payload = jwt.verify(token, secret, { algorithms: ["HS256"] });
+    if (typeof payload !== "object" || typeof payload.sub !== "string" || !payload.sub.startsWith("user_")) return undefined;
+    const name = typeof payload.name === "string" ? payload.name : payload.sub;
+    return { userId: payload.sub, displayName: name };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Bearer 토큰이 없거나 검증에 실패하면 401. 통과하면 res.locals.user 에 넣는다. */
 export const requireUser: RequestHandler = (req, res, next) => {
   const header = req.get("authorization") ?? "";
   const match = /^Bearer\s+(\S+)\s*$/i.exec(header);
   if (!match) return next(new AppError("UNAUTHORIZED", 401, "로그인이 필요합니다"));
-  res.locals.user = userFromToken(match[1]);
+  const settings = req.app.locals.auth as AuthSettings | undefined;
+  if (!settings) return next(new Error("app.locals.auth 가 없습니다 (createApp 으로 만든 앱이 아님)"));
+  const user =
+    verifyAccessToken(match[1], settings.jwtSecret) ?? (settings.allowDemoAuth ? userFromToken(match[1]) : undefined);
+  if (!user) return next(new AppError("UNAUTHORIZED", 401, "로그인 토큰이 올바르지 않거나 만료되었습니다"));
+  res.locals.user = user;
   next();
 };
 

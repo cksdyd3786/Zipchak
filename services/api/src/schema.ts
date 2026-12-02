@@ -68,6 +68,15 @@ export function validateBody(name: SchemaName): RequestHandler {
   };
 }
 
+/** openapi 에만 있는 인라인 요청 본문(예: /auth/login)을 같은 ajv 로 검증한다. 실패 시 400 VALIDATION_FAILED. */
+export function validateBodyWith(schema: object, message = "요청 본문이 올바르지 않습니다"): RequestHandler {
+  const fn = ajv.compile(schema);
+  return (req, _res, next) => {
+    if (fn(req.body)) return next();
+    next(new AppError("VALIDATION_FAILED", 400, message, { errors: toIssues(fn.errors) }));
+  };
+}
+
 /** 로그·시작 에러용 한 줄씩 */
 export function formatIssues(issues: SchemaIssue[]): string {
   return issues.map((i) => `  ${i.path} ${i.message}`).join("\n");

@@ -5,6 +5,7 @@ import express, { type Express } from "express";
 import { loadConfig, type Config } from "./config.js";
 import { errorHandler, notFoundHandler } from "./errors.js";
 import { createEngineClient, type EngineClient } from "./engine.js";
+import { authRouter } from "./routes/auth.js";
 import { catalogRouter } from "./routes/catalog.js";
 import { invitesRouter } from "./routes/invites.js";
 import { internalRouter, postitsRouter } from "./routes/postits.js";
@@ -13,8 +14,9 @@ import { roomsRouter } from "./routes/rooms.js";
 import { templatesRouter } from "./routes/templates.js";
 import { MemoryStore, type Store } from "./store.js";
 import type { MarketFurnitureItem } from "./types.js";
+import { MemoryUserStore, type UserStore } from "./users.js";
+import type { AuthSettings } from "./auth.js";
 
-// TODO(M0-1)  POST /auth/login
 // TODO(M0-3)  POST /events
 
 export interface AppOptions {
@@ -27,17 +29,24 @@ export interface AppOptions {
   engine?: EngineClient;
   /** 방·배치안 저장소. 없으면 메모리 저장소 (서버를 다시 켜면 비워진다) */
   store?: Store;
+  /** 로그인 사용자 저장소 (M0-1). 없으면 메모리. 실제 서버는 db.ts createStores() 가 고른 것을 넘긴다 */
+  users?: UserStore;
 }
 
-export function createApp({ config = loadConfig(), catalog, extraRoutes, engine, store = new MemoryStore() }: AppOptions = {}): Express {
+export function createApp({ config = loadConfig(), catalog, extraRoutes, engine, store = new MemoryStore(), users = new MemoryUserStore() }: AppOptions = {}): Express {
   const app = express();
   app.disable("x-powered-by");
+  // requireUser 가 읽는 인증 설정 (M0-1)
+  const auth: AuthSettings = { jwtSecret: config.jwtSecret, allowDemoAuth: config.allowDemoAuth };
+  app.locals.auth = auth;
   app.use(cors({ origin: config.corsOrigins }));
   app.use(express.json({ limit: "5mb" }));
 
   app.get("/health", (_req, res) => {
     res.json({ ok: true });
   });
+
+  app.use(authRouter(users, config)); // M0-1 이메일 로그인 → JWT
 
   // fixture 는 createApp() 할 때 읽고 검증한다 — 틀리면 서버가 뜨지 않는다.
   app.use(templatesRouter()); // M1-3
