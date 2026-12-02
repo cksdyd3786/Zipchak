@@ -13,11 +13,11 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { currentUser, requireUser } from "../auth.js";
 import type { EngineClient } from "../engine.js";
-import { unavailable } from "../engine.js";
 import { AppError } from "../errors.js";
 import { MemoryEventStore, recordEvent, type EventStore } from "../events.js";
 import { currentGuest, rejectGuest, requireUserOrGuest } from "../guest.js";
 import { newId, nowIso } from "../ids.js";
+import { validateWithEngine } from "../layoutCheck.js";
 import { validate, type SchemaIssue } from "../schema.js";
 import type { Store } from "../store.js";
 import type { Actor, FurnitureLayout, Postit } from "../types.js";
@@ -106,16 +106,8 @@ export function postitsRouter({
           p.instanceId === furnitureInstanceId ? { ...p, position: { ...suggestedPosition }, rotationDeg: suggestedRotationDeg } : p,
         ),
       };
-      const usedIds = [...new Set(moved.placements.map((p) => p.catalogItemId).filter((id): id is string => Boolean(id)))];
-      const path = "/v1/layouts:validate";
-      const result = await engine.post(path, { room, layout: moved, catalog: await catalog.getMany(usedIds) });
-
-      const { violations, analysis } = (result ?? {}) as { violations?: unknown; analysis?: unknown };
-      const previewLayout = { ...moved, analysis };
-      if (!Array.isArray(violations) || !validate("furniture-layout", previewLayout).valid) {
-        throw unavailable(path, "엔진 응답이 계약(docs/api.md 엔진 절)과 다릅니다");
-      }
-      res.json({ previewLayout, violations, analysis });
+      const { violations, analysis } = await validateWithEngine(engine, catalog, room, moved);
+      res.json({ previewLayout: { ...moved, analysis }, violations, analysis });
     }),
   );
 

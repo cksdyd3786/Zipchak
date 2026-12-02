@@ -13,6 +13,7 @@ import { internalRouter, postitsRouter } from "./routes/postits.js";
 import { recommendRouter, savedOrTemplateLookup } from "./routes/recommend.js";
 import { roomsRouter } from "./routes/rooms.js";
 import { templatesRouter } from "./routes/templates.js";
+import { validateRouter } from "./routes/validate.js";
 import { MemoryStore, type Store } from "./store.js";
 import { MemoryCatalogStore, loadCatalog, type CatalogStore } from "./catalog.js";
 import { MemoryEventStore, type EventStore } from "./events.js";
@@ -59,7 +60,9 @@ export function createApp({ config = loadConfig(), catalog, extraRoutes, engine,
   app.use(templatesRouter()); // M1-3
   app.use(catalogRouter(catalogStore)); // M3-1 (DATABASE_URL 이 있으면 catalog_items, 없으면 fixture)
   const engineClient = engine ?? createEngineClient(config.engineUrl);
-  app.use(recommendRouter({ engine: engineClient, catalog: catalogStore, findRoom: savedOrTemplateLookup(store), events })); // M2-1 엔진 프록시 (템플릿 + 내 저장된 방)
+  const findRoom = savedOrTemplateLookup(store);
+  app.use(recommendRouter({ engine: engineClient, catalog: catalogStore, findRoom, events })); // M2-1 엔진 프록시 (템플릿 + 내 저장된 방)
+  app.use(validateRouter({ engine: engineClient, catalog: catalogStore, findRoom })); // M4-2 배치 검사 (엔진 validate 프록시, 저장 안 함)
   app.use(roomsRouter(store, events)); // M0-2 방·배치안 저장 (DATABASE_URL 이 있으면 Postgres, 없으면 메모리) + M5-1 게스트 읽기
   app.use(invitesRouter(store, config, events)); // M5-1 초대 링크·QR
   app.use(postitsRouter({ store, engine: engineClient, catalog: catalogStore, events })); // M5-2 포스트잇 + 제안 미리보기

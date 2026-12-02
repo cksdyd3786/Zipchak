@@ -133,6 +133,8 @@ curl -X POST localhost:4000/rooms/room_01J0TEMPLATE04PYSTUDIO00/recommend \
   -H "content-type: application/json" -d '{"answers":{"deskHours":"gt4"}}'   # M2-1 배치안 3개 (템플릿 방은 인증 없이)
 curl -X POST localhost:4000/rooms/<내 roomId>/recommend -H "authorization: Bearer <accessToken>" \
   -H "content-type: application/json" -d '{"answers":{}}'               # 저장된 내 방으로 추천 (M0-2)
+curl -X POST localhost:4000/layouts/<layoutId>/validate \
+  -H "content-type: application/json" -d @layout.json            # M4-2 배치 검사 → { violations, analysis } (저장 안 함. 저장된 방이면 Bearer)
 curl -X POST localhost:4000/auth/login -H "content-type: application/json" \
   -d '{"email":"me@example.ac.kr","password":"password1234"}'   # M0-1 로그인 (처음 보는 이메일이면 가입) → { accessToken, user }
 curl -X POST localhost:4000/rooms -H "authorization: Bearer demo" \
@@ -147,6 +149,7 @@ curl localhost:4000/rooms/<roomId> -H "x-invite-token: <inviteToken>"   # 게스
 
 - 템플릿은 시작할 때 `packages/schema/fixtures/`에서 읽어 스키마로 검증한다. 틀린 파일이 있으면 서버가 뜨지 않는다. 카탈로그는 `DATABASE_URL`이 없으면 같은 방식(`catalog*.json`, `*.sample.json` 제외)으로, 있으면 `catalog_items`에서 읽는다 (위 "카탈로그 시드"). 규칙은 두 모드가 같다: 목록은 `status=available`만 + 필터(이하), fixture 순서 / 단건은 `unavailable`도 200, 없으면 404.
 - 엔진 프록시(`/questions`, `/rooms/:roomId/recommend`)는 `ENGINE_URL`의 엔진을 부른다. 엔진이 꺼져 있거나 10초 안에 답이 없으면 502 `ENGINE_UNAVAILABLE`. 방은 템플릿을 먼저 찾고(인증 없음), 아니면 저장된 방 중 Bearer 사용자의 방만 쓴다 — 남의 방·없는 방·토큰 없음은 404, 토큰이 틀리면 401. 결과는 저장하지 않는다.
+- 배치 검사(M4-2) `POST /layouts/:layoutId/validate`: 본문 `FurnitureLayout`을 ajv로 검증하고(경로·본문 `layoutId`가 다르면 400) 엔진 `/v1/layouts:validate`에 `{ room, layout, catalog }`(catalog = 배치안이 쓰는 상품만)를 넘겨 `{ violations, analysis }`를 돌려준다. **아무것도 저장하지 않고** 저장된 배치안도 읽지 않는다 — 추천으로 받아 아직 저장 안 한 배치안도 검사할 수 있다. 방은 본문 `roomId`로 추천과 같은 규칙(위)으로 찾는다. 엔진 다운·응답이 ValidateResult 모양이 아니면 502 `ENGINE_UNAVAILABLE`. 포스트잇 제안 미리보기와 같은 함수(`src/layoutCheck.ts`)를 쓴다.
 - 방·배치안(`/rooms`, `/rooms/:roomId/layouts`, `/layouts/:layoutId`)은 `DATABASE_URL`이 있으면 **PostgreSQL**(`rooms`·`layouts`의 `data` JSONB에 RoomData·FurnitureLayout 통째, 조회용 id·ownerId·version·시간만 컬럼), 없으면 메모리에 저장한다. PUT은 `WHERE version = <보낸 version>` 조건부 UPDATE 한 문장이라 동시에 두 요청이 와도 하나만 성공하고 나머지는 409. 사용자는 `Authorization: Bearer <accessToken>`으로 정한다(아래 로그인). 남의 방은 404, 남의 배치안 PUT 은 403, version 이 다르면 409.
 - 로그인(M0-1) `POST /auth/login` = 이메일+비밀번호만 (카카오 본문은 400). 처음 보는 이메일이면 그 자리에서 가입(bcrypt 해시, `userId` = `user_`+ULID, `displayName` = 이메일 @ 앞)하고 로그인한다. 이메일은 소문자로 맞춘다. 비밀번호 틀림 401 `INVALID_CREDENTIALS`, 이메일 형식·8자 미만 400. `accessToken` = HS256 JWT (`sub`=userId, `name`=displayName, 유효 `JWT_EXPIRES_IN`).
 - `requireUser`: JWT 검증 성공 → 그 사용자. 실패(변조·만료·JWT 아님)하면 `ALLOW_DEMO_AUTH=true`일 때만 예전 임시 규칙(`demo` → `user_demo`, `user_...` 그대로, 긴 값은 해시)으로 받아 주고 `false`면 401. 웹·iOS의 `Bearer demo`는 개발 기본값(true)에서 그대로 붙는다.

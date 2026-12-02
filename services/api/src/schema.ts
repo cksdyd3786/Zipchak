@@ -54,6 +54,18 @@ export function validate(name: SchemaName, data: unknown): ValidationResult {
   return fn(data) ? { valid: true } : { valid: false, errors: toIssues(fn.errors) };
 }
 
+/** FurnitureLayout 스키마의 일부 (엔진 응답 검사용). openapi components/schemas/Violations 와 같은 원본 */
+const LAYOUT_PARTS = {
+  violations: "#/properties/analysis/properties/violations",
+} as const;
+
+export function validateLayoutPart(part: keyof typeof LAYOUT_PARTS, data: unknown): ValidationResult {
+  const id = (schemas["furniture-layout"].$id as string) + LAYOUT_PARTS[part];
+  const fn = ajv.getSchema(id);
+  if (!fn) throw new Error(`스키마를 찾을 수 없습니다: ${id}`);
+  return fn(data) ? { valid: true } : { valid: false, errors: toIssues(fn.errors) };
+}
+
 /** 요청 본문(req.body)을 검증한다. 실패하면 400 VALIDATION_FAILED, details.errors 에 경로별 메시지. */
 export function validateBody(name: SchemaName): RequestHandler {
   return (req, _res, next) => {
