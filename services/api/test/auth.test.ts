@@ -1,4 +1,6 @@
 // M0-1 이메일 로그인 + JWT 검증. 메모리 사용자 저장소(DATABASE_URL 없음).
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import jwt from "jsonwebtoken";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
@@ -97,6 +99,15 @@ describe("JWT 검증 (requireUser)", () => {
     expect((await listRooms(demoOn, "demo")).status).toBe(200);
   });
 
+  it("데모 켜짐: 실제 사용자 ID 모양 토큰(사칭) → 401, user_demo → 200", async () => {
+    const { body } = await login(demoOn, { email: "owner@example.ac.kr", password: "password1234" });
+    const res = await listRooms(demoOn, body.user.userId);
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe("UNAUTHORIZED");
+    expect((await listRooms(demoOn, "user_01HX0000000000000000000000")).status).toBe(401);
+    expect((await listRooms(demoOn, "user_demo")).status).toBe(200);
+  });
+
   it("데모 꺼짐: 변조된 JWT → 401", async () => {
     const { body } = await login(demoOff, { email: "tamper@example.ac.kr", password: "password1234" });
     const [h, p, s] = (body.accessToken as string).split(".");
@@ -118,6 +129,11 @@ describe("JWT 검증 (requireUser)", () => {
 describe("설정", () => {
   it("production 인데 JWT_SECRET 없으면 실패", () => {
     expect(() => loadConfig({ NODE_ENV: "production" })).toThrow(/JWT_SECRET/);
+  });
+  it(".env.example 을 그대로 넣어도 databaseUrl 없음 (Docker 없는 PC 에서도 뜬다)", () => {
+    const env = parseEnv(readFileSync(new URL("../.env.example", import.meta.url), "utf8"));
+    expect(env).toHaveProperty("DATABASE_URL", "");
+    expect(loadConfig(env)).not.toHaveProperty("databaseUrl");
   });
   it("ALLOW_DEMO_AUTH 기본값: production=false, 그 밖=true", () => {
     expect(loadConfig({ NODE_ENV: "production", JWT_SECRET: "s" }).allowDemoAuth).toBe(false);

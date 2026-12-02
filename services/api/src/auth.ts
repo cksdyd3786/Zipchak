@@ -2,7 +2,7 @@
 // - 토큰이 없으면 401 UNAUTHORIZED
 // - JWT 검증 성공 → 그 사용자 (sub = userId, name = displayName)
 // - 실패했을 때 ALLOW_DEMO_AUTH=true 면 예전 임시 규칙(userFromToken)으로 받아 준다 — 웹·iOS 의 "Bearer demo" 용.
-//   false 면 401. 기본값: production=false, 그 밖=true (config.ts)
+//   단, 실제 사용자 ID 모양(user_+ULID) 토큰은 사칭 방지로 항상 401. false 면 401. 기본값: production=false, 그 밖=true (config.ts)
 // 게스트(X-Invite-Token)는 guest.ts 가 따로 처리한다.
 import { createHash } from "node:crypto";
 import type { RequestHandler, Response } from "express";
@@ -14,6 +14,9 @@ export interface AuthUser {
   userId: string;
   displayName: string;
 }
+
+/** 실제 가입 사용자 ID 모양 (user_ + ULID). 데모 규칙으로는 받지 않는다 — 게스트가 RoomData.ownerId 로 사칭하는 것을 막는다 */
+const REAL_USER_ID = /^user_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** createApp 이 app.locals.auth 에 넣는다 */
 export type AuthSettings = Pick<Config, "jwtSecret" | "allowDemoAuth">;
@@ -54,7 +57,7 @@ export const requireUser: RequestHandler = (req, res, next) => {
   const settings = req.app.locals.auth as AuthSettings | undefined;
   if (!settings) return next(new Error("app.locals.auth 가 없습니다 (createApp 으로 만든 앱이 아님)"));
   const user =
-    verifyAccessToken(match[1], settings.jwtSecret) ?? (settings.allowDemoAuth ? userFromToken(match[1]) : undefined);
+    verifyAccessToken(match[1], settings.jwtSecret) ?? (settings.allowDemoAuth && !REAL_USER_ID.test(match[1]) ? userFromToken(match[1]) : undefined);
   if (!user) return next(new AppError("UNAUTHORIZED", 401, "로그인 토큰이 올바르지 않거나 만료되었습니다"));
   res.locals.user = user;
   next();
