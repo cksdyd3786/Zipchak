@@ -22,7 +22,7 @@ export function ulid(now: number = Date.now()): string {
   return time + rand;
 }
 
-export function newId(prefix: "room" | "lay" | "pin" | "user" | "inv" | "guest"): string {
+export function newId(prefix: "room" | "lay" | "pin" | "user" | "inv" | "guest" | "evt"): string {
   return `${prefix}_${ulid()}`;
 }
 

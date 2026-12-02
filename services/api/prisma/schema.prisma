@@ -96,3 +96,21 @@ model CatalogItem {
   @@index([status, category])
   @@map("catalog_items")
 }
+
+/// M0-3 퍼널 이벤트. id = "evt_" + ULID. POST /events(웹) + API 가 성공 응답 직후 스스로 남기는 것 (src/events.ts).
+/// actorId = 보낸 사람: user_... (Bearer) / guest_... (X-Invite-Token, 초대 토큰마다 고정) / null (익명). 다른 테이블을 참조하지 않는다
+model Event {
+  id        String   @id
+  /// docs/openapi.yaml POST /events type enum
+  type      String
+  roomId    String?  @map("room_id")
+  layoutId  String?  @map("layout_id")
+  itemId    String?  @map("item_id")
+  actorId   String?  @map("actor_id")
+  meta      Json     @default("{}")
+  createdAt DateTime @map("created_at")
+
+  @@index([type, createdAt])
+  @@index([roomId])
+  @@map("events")
+}

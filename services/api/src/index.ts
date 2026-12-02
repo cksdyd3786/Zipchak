@@ -12,9 +12,9 @@ try {
 
 const config = loadConfig();
 const stores = await createStores(config);
-const { kind, store, users, catalog } = stores;
+const { kind, store, users, catalog, events } = stores;
 await warnIfCatalogEmpty(stores);
-const app = createApp({ config, store, users, catalog });
+const app = createApp({ config, store, users, catalog, events });
 app.listen(config.port, () =>
   console.log(`[api] listening on :${config.port} (저장소: ${kind}, 데모 인증: ${config.allowDemoAuth ? "켜짐" : "꺼짐"})`),
 );

@@ -7,6 +7,7 @@ import { errorHandler, notFoundHandler } from "./errors.js";
 import { createEngineClient, type EngineClient } from "./engine.js";
 import { authRouter } from "./routes/auth.js";
 import { catalogRouter } from "./routes/catalog.js";
+import { eventsRouter } from "./routes/events.js";
 import { invitesRouter } from "./routes/invites.js";
 import { internalRouter, postitsRouter } from "./routes/postits.js";
 import { recommendRouter, savedOrTemplateLookup } from "./routes/recommend.js";
@@ -14,11 +15,10 @@ import { roomsRouter } from "./routes/rooms.js";
 import { templatesRouter } from "./routes/templates.js";
 import { MemoryStore, type Store } from "./store.js";
 import { MemoryCatalogStore, loadCatalog, type CatalogStore } from "./catalog.js";
+import { MemoryEventStore, type EventStore } from "./events.js";
 import type { MarketFurnitureItem } from "./types.js";
 import { MemoryUserStore, type UserStore } from "./users.js";
 import type { AuthSettings } from "./auth.js";
-
-// TODO(M0-3)  POST /events
 
 export interface AppOptions {
   config?: Config;
@@ -35,9 +35,11 @@ export interface AppOptions {
   store?: Store;
   /** 로그인 사용자 저장소 (M0-1). 없으면 메모리. 실제 서버는 db.ts createStores() 가 고른 것을 넘긴다 */
   users?: UserStore;
+  /** 퍼널 이벤트 저장소 (M0-3). 없으면 메모리. 실제 서버는 db.ts createStores() 가 고른 것(DATABASE_URL 이 있으면 events 테이블) */
+  events?: EventStore;
 }
 
-export function createApp({ config = loadConfig(), catalog, extraRoutes, engine, store = new MemoryStore(), users = new MemoryUserStore() }: AppOptions = {}): Express {
+export function createApp({ config = loadConfig(), catalog, extraRoutes, engine, store = new MemoryStore(), users = new MemoryUserStore(), events = new MemoryEventStore() }: AppOptions = {}): Express {
   const app = express();
   const catalogStore: CatalogStore = Array.isArray(catalog) ? new MemoryCatalogStore(catalog) : (catalog ?? new MemoryCatalogStore(loadCatalog()));
   app.disable("x-powered-by");
@@ -57,11 +59,13 @@ export function createApp({ config = loadConfig(), catalog, extraRoutes, engine,
   app.use(templatesRouter()); // M1-3
   app.use(catalogRouter(catalogStore)); // M3-1 (DATABASE_URL 이 있으면 catalog_items, 없으면 fixture)
   const engineClient = engine ?? createEngineClient(config.engineUrl);
-  app.use(recommendRouter({ engine: engineClient, catalog: catalogStore, findRoom: savedOrTemplateLookup(store) })); // M2-1 엔진 프록시 (템플릿 + 내 저장된 방)
-  app.use(roomsRouter(store)); // M0-2 방·배치안 저장 (DATABASE_URL 이 있으면 Postgres, 없으면 메모리) + M5-1 게스트 읽기
-  app.use(invitesRouter(store, config)); // M5-1 초대 링크·QR
-  app.use(postitsRouter({ store, engine: engineClient, catalog: catalogStore })); // M5-2 포스트잇 + 제안 미리보기
-  app.use(internalRouter({ store, internalToken: config.realtimeInternalToken })); // M5-2 실시간 서버 전용
+  app.use(recommendRouter({ engine: engineClient, catalog: catalogStore, findRoom: savedOrTemplateLookup(store), events })); // M2-1 엔진 프록시 (템플릿 + 내 저장된 방)
+  app.use(roomsRouter(store, events)); // M0-2 방·배치안 저장 (DATABASE_URL 이 있으면 Postgres, 없으면 메모리) + M5-1 게스트 읽기
+  app.use(invitesRouter(store, config, events)); // M5-1 초대 링크·QR
+  app.use(postitsRouter({ store, engine: engineClient, catalog: catalogStore, events })); // M5-2 포스트잇 + 제안 미리보기
+  app.use(internalRouter({ store, internalToken: config.realtimeInternalToken, events })); // M5-2 실시간 서버 전용
+
+  app.use(eventsRouter({ events, store, users, adminEmails: config.adminEmails })); // M0-3 POST /events + GET /admin/funnel
 
   extraRoutes?.(app);
 

@@ -8,12 +8,14 @@
 //   초대 토큰마다 고정이라 새로고침해도 같은 사람이다. /internal 만 실시간 서버가 보낸 author 를 $defs/actor 로 검증해 쓴다.
 // - 포스트잇을 붙여도 version 은 그대로, updatedAt 만 바뀐다. PUT 과는 Store(appendPostit·updateLayout)에서 서로 덮어쓰지 않는다.
 // - 붙인 뒤 배치안 전체를 packages/schema 로 다시 검증한다.
+// - M0-3: 붙이기 성공 응답 직후 postit_added 를 남긴다 (meta.via = api | realtime). 미리보기는 남기지 않는다.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { currentUser, requireUser } from "../auth.js";
 import type { EngineClient } from "../engine.js";
 import { unavailable } from "../engine.js";
 import { AppError } from "../errors.js";
+import { MemoryEventStore, recordEvent, type EventStore } from "../events.js";
 import { currentGuest, rejectGuest, requireUserOrGuest } from "../guest.js";
 import { newId, nowIso } from "../ids.js";
 import { validate, type SchemaIssue } from "../schema.js";
@@ -35,9 +37,15 @@ export interface PostitsRouterOptions {
   store: Store;
   engine: EngineClient;
   catalog?: CatalogStore;
+  events?: EventStore;
 }
 
-export function postitsRouter({ store, engine, catalog = new MemoryCatalogStore(loadCatalog()) }: PostitsRouterOptions): Router {
+export function postitsRouter({
+  store,
+  engine,
+  catalog = new MemoryCatalogStore(loadCatalog()),
+  events = new MemoryEventStore(),
+}: PostitsRouterOptions): Router {
   const router = Router();
 
   router.post(
@@ -64,7 +72,9 @@ export function postitsRouter({ store, engine, catalog = new MemoryCatalogStore(
       }
 
       const postit = buildPostit(req.body, author);
-      res.status(201).json(await savePostit(store, layout, postit));
+      const saved = await savePostit(store, layout, postit);
+      res.status(201).json(saved);
+      recordEvent(events, postitEvent(layout, saved, "api"));
     }),
   );
 
@@ -116,9 +126,10 @@ export interface InternalRouterOptions {
   store: Store;
   /** 비어 있으면 /internal/* 은 항상 401 */
   internalToken?: string;
+  events?: EventStore;
 }
 
-export function internalRouter({ store, internalToken }: InternalRouterOptions): Router {
+export function internalRouter({ store, internalToken, events = new MemoryEventStore() }: InternalRouterOptions): Router {
   const router = Router();
   router.use("/internal", requireInternalToken(internalToken));
 
@@ -138,10 +149,22 @@ export function internalRouter({ store, internalToken }: InternalRouterOptions):
         throw new AppError("VALIDATION_FAILED", 400, "postit.author 가 필요합니다", { errors: [{ path: "/postit/author", message: "필수" }] });
       }
       const postit = buildPostit(body.postit, author as Actor);
-      res.status(201).json(await savePostit(store, layout, postit));
+      const saved = await savePostit(store, layout, postit);
+      res.status(201).json(saved);
+      recordEvent(events, postitEvent(layout, saved, "realtime"));
     }),
   );
   return router;
+}
+
+function postitEvent(layout: FurnitureLayout, postit: Postit, via: "api" | "realtime") {
+  return {
+    type: "postit_added" as const,
+    roomId: layout.roomId,
+    layoutId: layout.layoutId,
+    actorId: postit.author.id,
+    meta: { postitId: postit.postitId, postitType: postit.type, via },
+  };
 }
 
 function requireInternalToken(expected: string | undefined): RequestHandler {
