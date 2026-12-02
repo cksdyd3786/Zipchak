@@ -11,7 +11,7 @@ npm run mock           # docs/openapi.yaml 기반 Mock 서버 (:4000) — 아직
 
 ### DB 설정 (선택, M0-1·M0-2)
 
-`DATABASE_URL`이 없으면 전부 메모리에 저장한다 (서버를 다시 켜면 비워진다). 있으면 사용자·방·배치안·초대를 PostgreSQL에 저장한다 — 시작 로그가 `저장소: postgres`.
+`DATABASE_URL`이 없으면 전부 메모리에 저장하고(서버를 다시 켜면 비워진다) 카탈로그는 fixture 에서 읽는다. 있으면 사용자·방·배치안·초대를 PostgreSQL에 저장하고 카탈로그도 `catalog_items` 테이블에서 읽는다 — 시작 로그가 `저장소: postgres`.
 
 **Neon (기본)** — 콘솔 → 프로젝트 → Connect 에서 주소를 복사해 `.env`에 넣는다.
 
@@ -24,8 +24,18 @@ npm run mock           # docs/openapi.yaml 기반 Mock 서버 (:4000) — 아직
 ```bash
 npm run db:deploy      # prisma migrate deploy — prisma/migrations 를 DIRECT_URL 에 적용 (처음 한 번, 마이그레이션이 늘 때마다)
 npm run db:status      # 적용 안 된 마이그레이션 확인
+npm run db:seed        # 카탈로그 fixture → catalog_items (처음 한 번, catalog*.json 이 바뀔 때마다)
 npm run dev            # "[api] listening on :4000 (저장소: postgres, ...)"
 ```
+
+**카탈로그 시드 (M3-1)** — DB 모드의 `GET /catalog`·`GET /catalog/:itemId`·추천 프록시(엔진에 넘기는 카탈로그)·포스트잇 미리보기는 `catalog_items`에서 읽는다. 서버는 이 테이블을 채우지 않으므로 마이그레이션 뒤에 `npm run db:seed`를 한 번 돌린다. 비어 있으면 서버는 뜨지만 `catalog_items 가 비어 있습니다 … npm run db:seed 를 먼저 실행하세요` 경고를 찍고 목록이 빈다.
+
+- 읽는 파일: `packages/schema/fixtures/catalog*.json` 중 `*.sample.json`을 뺀 것, 파일 이름순 (지금은 `catalog.json` 25개). fixture 모드도 같은 파일을 읽는다.
+- 먼저 항목마다 MarketFurnitureItem 스키마로 검증한다. 하나라도 틀리거나 itemId 가 겹치면 `catalog.json 4번째 항목 [3] cat_... /price/amount ...`처럼 파일·몇 번째를 찍고 exit 1 — DB 는 건드리지 않는다.
+- 통과하면 트랜잭션 하나로 `catalog_items`를 파일과 똑같이 맞춘다: itemId 로 upsert(값이 바뀌었으면 덮어씀) + 파일에 없는 itemId 는 삭제. 몇 번을 돌려도 결과가 같다 (`upsert 25개, 삭제 0개 → 현재 25개`).
+- 품절은 파일에서 지우지 말고 `"status": "unavailable"`로 바꾼다 — 목록에서는 빠지고 단건 조회는 계속 200 (저장된 배치안이 보이도록). 파일에서 지운 상품은 fixture 모드와 똑같이 404.
+- 테이블: `item_id`(PK)·`category`·`width`·`depth`·`height`(mm)·`price`(KRW)·`status`는 필터용 컬럼, `sort_order`는 fixture 순서(목록 순서를 fixture 모드와 맞춤), `data`(JSONB)에 MarketFurnitureItem 전체. 응답은 `data`를 그대로 돌려준다.
+- 대상 DB 는 `.env`의 `DATABASE_URL`. 주소는 출력하지 않는다. Docker 로컬 DB·Neon dev 브랜치 모두 같은 명령.
 
 - Neon은 쉬다가(scale to zero) 첫 연결 때 깨어나느라 몇 초 걸릴 수 있다. 주소에 `connect_timeout`·`pool_timeout`이 없으면 앱·마이그레이션 모두 30초로 붙인다 (`src/dbUrl.ts`, `scripts/prisma.mjs`).
 - `db:*` 스크립트는 `scripts/prisma.mjs`를 거친다 — `.env`를 읽고, `DIRECT_URL`이 비어 있으면 `DATABASE_URL`을 쓴다.
@@ -38,11 +48,11 @@ npm run db:up          # docker compose 로 postgres:16 (:5432, 볼륨 pgdata)
 npm run db:migrate     # prisma migrate dev (prisma generate 는 npm install 의 postinstall)
 ```
 
-**테스트** — rooms·layouts·invites·postits·추천(저장된 방)·저장소 테스트는 `[memory]`와 `[postgres]` 두 번 돈다. `[postgres]`는 `TEST_DATABASE_URL`이 있을 때만(없으면 skip — CI). 시작할 때 그 DB에 `migrate deploy`를 하고 파일마다 테이블을 비우므로(그때는 파일을 하나씩 돌린다), `TEST_DATABASE_URL`이 `DATABASE_URL`·`DIRECT_URL`과 같은 DB(호스트·포트·DB 이름·브랜치, pooled/direct 차이는 무시)면 **아무것도 지우지 않고 바로 실패**한다.
+**테스트** — rooms·layouts·invites·postits·추천(저장된 방)·저장소 테스트는 `[memory]`와 `[postgres]` 두 번, 카탈로그 테스트는 `[fixture]`와 `[postgres]`(catalog_items 를 비우고 시드한 뒤 조회, `npm run db:seed` 두 번 실행) 두 번 돈다. `[postgres]`는 `TEST_DATABASE_URL`이 있을 때만(없으면 skip — CI). 시작할 때 그 DB에 `migrate deploy`를 하고 파일마다 테이블을 비우므로(그때는 파일을 하나씩 돌린다), `TEST_DATABASE_URL`이 `DATABASE_URL`·`DIRECT_URL`과 같은 DB(호스트·포트·DB 이름·브랜치, pooled/direct 차이는 무시)면 **아무것도 지우지 않고 바로 실패**한다.
 
 | 환경변수 | 기본값 | 설명 |
 | --- | --- | --- |
-| `DATABASE_URL` | (없음 → 메모리) | 있으면 Prisma(PostgreSQL): `users`·`rooms`·`layouts`·`invites` |
+| `DATABASE_URL` | (없음 → 메모리·fixture) | 있으면 Prisma(PostgreSQL): `users`·`rooms`·`layouts`·`invites`·`catalog_items`(채우기는 `npm run db:seed`) |
 | `DIRECT_URL` | `DATABASE_URL` | 마이그레이션용 direct 주소 (Neon) |
 | `TEST_DATABASE_URL` | (없음 → Prisma 테스트 skip) | Prisma 테스트 전용 DB. 개발 DB와 같으면 테스트 실패 |
 | `JWT_SECRET` | 개발: 경고 + 개발용 값 | HS256 서명 비밀. `NODE_ENV=production`인데 없으면 서버가 뜨지 않는다 |
@@ -69,7 +79,7 @@ curl localhost:4000/invites/<inviteToken>                       # M5-1 게스트
 curl localhost:4000/rooms/<roomId> -H "x-invite-token: <inviteToken>"   # 게스트는 초대의 방·배치안만 읽기
 ```
 
-- 템플릿·카탈로그는 시작할 때 `packages/schema/fixtures/`에서 읽어 스키마로 검증한다. 틀린 파일이 있으면 서버가 뜨지 않는다. (DB 적재는 #14 후속)
+- 템플릿은 시작할 때 `packages/schema/fixtures/`에서 읽어 스키마로 검증한다. 틀린 파일이 있으면 서버가 뜨지 않는다. 카탈로그는 `DATABASE_URL`이 없으면 같은 방식(`catalog*.json`, `*.sample.json` 제외)으로, 있으면 `catalog_items`에서 읽는다 (위 "카탈로그 시드"). 규칙은 두 모드가 같다: 목록은 `status=available`만 + 필터(이하), fixture 순서 / 단건은 `unavailable`도 200, 없으면 404.
 - 엔진 프록시(`/questions`, `/rooms/:roomId/recommend`)는 `ENGINE_URL`의 엔진을 부른다. 엔진이 꺼져 있거나 10초 안에 답이 없으면 502 `ENGINE_UNAVAILABLE`. 방은 템플릿을 먼저 찾고(인증 없음), 아니면 저장된 방 중 Bearer 사용자의 방만 쓴다 — 남의 방·없는 방·토큰 없음은 404, 토큰이 틀리면 401. 결과는 저장하지 않는다.
 - 방·배치안(`/rooms`, `/rooms/:roomId/layouts`, `/layouts/:layoutId`)은 `DATABASE_URL`이 있으면 **PostgreSQL**(`rooms`·`layouts`의 `data` JSONB에 RoomData·FurnitureLayout 통째, 조회용 id·ownerId·version·시간만 컬럼), 없으면 메모리에 저장한다. PUT은 `WHERE version = <보낸 version>` 조건부 UPDATE 한 문장이라 동시에 두 요청이 와도 하나만 성공하고 나머지는 409. 사용자는 `Authorization: Bearer <accessToken>`으로 정한다(아래 로그인). 남의 방은 404, 남의 배치안 PUT 은 403, version 이 다르면 409.
 - 로그인(M0-1) `POST /auth/login` = 이메일+비밀번호만 (카카오 본문은 400). 처음 보는 이메일이면 그 자리에서 가입(bcrypt 해시, `userId` = `user_`+ULID, `displayName` = 이메일 @ 앞)하고 로그인한다. 이메일은 소문자로 맞춘다. 비밀번호 틀림 401 `INVALID_CREDENTIALS`, 이메일 형식·8자 미만 400. `accessToken` = HS256 JWT (`sub`=userId, `name`=displayName, 유효 `JWT_EXPIRES_IN`).
@@ -79,5 +89,5 @@ curl localhost:4000/rooms/<roomId> -H "x-invite-token: <inviteToken>"   # 게스
 - 게스트는 `X-Invite-Token: <inviteToken>`으로 `GET /rooms/:roomId`, `GET /layouts/:layoutId`만 쓸 수 있다 — 그 초대의 방·배치안이 아니면 404, 만료 410, 없는 토큰 401. 그 밖의 경로(쓰기 전부, 목록)에 초대 토큰만 오면 403. `Authorization`이 같이 오면 Bearer로 판단한다.
 - 에러는 항상 `{ "error": { "code", "message", "details" } }`. 스키마 검증 실패는 400 `VALIDATION_FAILED`, `details.errors[]`에 `{ path, message }`.
 
-구조: `src/app.ts`(createApp — 라우트 조립) · `src/index.ts`(listen) · `src/config.ts` · `src/errors.ts` · `src/schema.ts`(ajv) · `src/store.ts`·`src/store.prisma.ts`(방·배치안·초대 저장소) · `src/dbUrl.ts`(DB 주소·타임아웃·테스트 DB 안전장치) · `scripts/prisma.mjs`(Prisma CLI 감싸기) · `src/auth.ts`(JWT·데모 Bearer) · `src/users.ts`·`src/users.prisma.ts`(사용자 저장소) · `src/db.ts`(메모리/Prisma 고르기) · `prisma/`(스키마·마이그레이션) · `src/guest.ts`(X-Invite-Token) · `src/routes/*`.
+구조: `src/app.ts`(createApp — 라우트 조립) · `src/index.ts`(listen) · `src/config.ts` · `src/errors.ts` · `src/schema.ts`(ajv) · `src/store.ts`·`src/store.prisma.ts`(방·배치안·초대 저장소) · `src/catalog.ts`·`src/catalog.prisma.ts`(카탈로그 파일 읽기·저장소·시드) · `src/seed.ts`(`npm run db:seed`) · `src/dbUrl.ts`(DB 주소·타임아웃·테스트 DB 안전장치) · `scripts/prisma.mjs`(Prisma CLI 감싸기) · `src/auth.ts`(JWT·데모 Bearer) · `src/users.ts`·`src/users.prisma.ts`(사용자 저장소) · `src/db.ts`(메모리/Prisma 고르기, 빈 카탈로그 경고) · `prisma/`(스키마·마이그레이션) · `src/guest.ts`(X-Invite-Token) · `src/routes/*`.
 규칙과 담당 기능은 `CLAUDE.md`, 계약은 `docs/openapi.yaml`(요약 `docs/api.md`).

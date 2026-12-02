@@ -10,8 +10,8 @@ import { unavailable, type EngineClient } from "../engine.js";
 import { AppError } from "../errors.js";
 import { formatIssues, validate } from "../schema.js";
 import type { Store } from "../store.js";
-import type { MarketFurnitureItem, RoomData } from "../types.js";
-import { filterCatalog, loadCatalog } from "./catalog.js";
+import type { RoomData } from "../types.js";
+import { MemoryCatalogStore, loadCatalog, type CatalogStore } from "../catalog.js";
 import { loadTemplates } from "./templates.js";
 
 /** openapi components/schemas/Weights 의 키 (소프트 점수 6항목) */
@@ -36,12 +36,12 @@ export type FindRoom = (roomId: string, currentUser: () => AuthUser | undefined)
 export interface RecommendRouterOptions {
   engine: EngineClient;
   findRoom?: FindRoom;
-  catalog?: MarketFurnitureItem[];
+  /** 엔진에 넘길 카탈로그 (status = available 만). DATABASE_URL 이 있으면 catalog_items, 없으면 fixture */
+  catalog?: CatalogStore;
 }
 
-export function recommendRouter({ engine, findRoom, catalog = loadCatalog() }: RecommendRouterOptions): Router {
+export function recommendRouter({ engine, findRoom, catalog = new MemoryCatalogStore(loadCatalog()) }: RecommendRouterOptions): Router {
   const lookup = findRoom ?? templateLookup(loadTemplates());
-  const available = filterCatalog(catalog, {});
   const router = Router();
 
   router.get(
@@ -58,7 +58,7 @@ export function recommendRouter({ engine, findRoom, catalog = loadCatalog() }: R
       const room = await lookup(req.params.roomId, () => (req.get("authorization") ? authenticate(req) : undefined));
       if (!room) throw new AppError("NOT_FOUND", 404, "방을 찾을 수 없습니다", { roomId: req.params.roomId });
 
-      const result = await engine.post("/v1/layouts:recommend", { room, ...body, catalog: available });
+      const result = await engine.post("/v1/layouts:recommend", { room, ...body, catalog: await catalog.list() });
       res.json(checkLayouts(result));
     }),
   );

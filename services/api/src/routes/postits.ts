@@ -18,8 +18,8 @@ import { currentGuest, rejectGuest, requireUserOrGuest } from "../guest.js";
 import { newId, nowIso } from "../ids.js";
 import { validate, type SchemaIssue } from "../schema.js";
 import type { Store } from "../store.js";
-import type { Actor, FurnitureLayout, MarketFurnitureItem, Postit } from "../types.js";
-import { loadCatalog } from "./catalog.js";
+import type { Actor, FurnitureLayout, Postit } from "../types.js";
+import { MemoryCatalogStore, loadCatalog, type CatalogStore } from "../catalog.js";
 
 /** 클라이언트가 보내도 버리는 필드 (서버가 채운다) */
 const SERVER_FIELDS = ["postitId", "createdAt", "resolved", "author"] as const;
@@ -34,10 +34,10 @@ export function guestActor(inviteToken: string): Actor {
 export interface PostitsRouterOptions {
   store: Store;
   engine: EngineClient;
-  catalog?: MarketFurnitureItem[];
+  catalog?: CatalogStore;
 }
 
-export function postitsRouter({ store, engine, catalog = loadCatalog() }: PostitsRouterOptions): Router {
+export function postitsRouter({ store, engine, catalog = new MemoryCatalogStore(loadCatalog()) }: PostitsRouterOptions): Router {
   const router = Router();
 
   router.post(
@@ -96,9 +96,9 @@ export function postitsRouter({ store, engine, catalog = loadCatalog() }: Postit
           p.instanceId === furnitureInstanceId ? { ...p, position: { ...suggestedPosition }, rotationDeg: suggestedRotationDeg } : p,
         ),
       };
-      const usedIds = new Set(moved.placements.map((p) => p.catalogItemId).filter(Boolean));
+      const usedIds = [...new Set(moved.placements.map((p) => p.catalogItemId).filter((id): id is string => Boolean(id)))];
       const path = "/v1/layouts:validate";
-      const result = await engine.post(path, { room, layout: moved, catalog: catalog.filter((c) => usedIds.has(c.itemId)) });
+      const result = await engine.post(path, { room, layout: moved, catalog: await catalog.getMany(usedIds) });
 
       const { violations, analysis } = (result ?? {}) as { violations?: unknown; analysis?: unknown };
       const previewLayout = { ...moved, analysis };
