@@ -73,3 +73,26 @@ model Invite {
   @@index([roomId])
   @@map("invites")
 }
+
+/// M3-1 큐레이션 카탈로그. data = MarketFurnitureItem 전체. 나머지 컬럼은 GET /catalog 필터·정렬용으로 data 에서 뽑은 값이다.
+/// 채우는 곳은 npm run db:seed (src/seed.ts) 하나뿐 — packages/schema/fixtures/catalog*.json(*.sample.json 제외)과 똑같이 맞춘다.
+model CatalogItem {
+  itemId    String @id @map("item_id")
+  category  String
+  /// dimensions.width (mm)
+  width     Int
+  /// dimensions.depth (mm)
+  depth     Int
+  /// dimensions.height (mm)
+  height    Int
+  /// price.amount (KRW)
+  price     Int
+  /// available | unavailable — 목록(GET /catalog)은 available 만
+  status    String
+  /// 시드 파일 순서 (파일 이름순 → 파일 안 순서). 목록을 fixture 모드와 같은 순서로 돌려주려고 둔다
+  sortOrder Int    @map("sort_order")
+  data      Json
+
+  @@index([status, category])
+  @@map("catalog_items")
+}
