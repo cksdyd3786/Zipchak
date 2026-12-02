@@ -1,13 +1,18 @@
 // services/api Prisma 스키마 (PostgreSQL 16). DATABASE_URL 이 있을 때만 쓴다 — 없으면 메모리 저장소 (src/db.ts).
-// rooms·layouts·invites 는 #13 에서 이어 붙인다.
+// RoomData·FurnitureLayout 은 data(JSONB)에 통째로 넣고, 조회에 필요한 값만 컬럼으로 뺀다 (services/api/CLAUDE.md "구조").
+// 포스트잇(M5-2)은 따로 테이블을 두지 않고 layouts.data 안의 postits[] 에 둔다.
+//
+// url = 앱이 쓰는 주소 (Neon 이면 pooled "-pooler" 주소), directUrl = 마이그레이션이 쓰는 주소 (Neon direct).
+// DIRECT_URL 이 없으면 scripts/prisma.mjs·src/db.ts 가 DATABASE_URL 로 채운다 (로컬 Docker 처럼 주소가 하나일 때).
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 /// M0-1 로그인 사용자. userId = "user_" + ULID
@@ -19,4 +24,52 @@ model User {
   createdAt    DateTime @default(now()) @map("created_at")
 
   @@map("users")
+}
+
+/// M0-2 방. data = RoomData 전체. ownerId 는 users 를 참조하지 않는다 (개발용 데모 Bearer 사용자는 users 에 없다)
+model Room {
+  roomId    String   @id @map("room_id")
+  ownerId   String   @map("owner_id")
+  data      Json
+  createdAt DateTime @map("created_at")
+  updatedAt DateTime @map("updated_at")
+
+  layouts Layout[]
+  invites Invite[]
+
+  @@index([ownerId])
+  @@map("rooms")
+}
+
+/// M0-2 배치안. data = FurnitureLayout 전체 (postits[] 포함). version 은 data.version 과 항상 같다
+model Layout {
+  layoutId  String   @id @map("layout_id")
+  roomId    String   @map("room_id")
+  version   Int
+  data      Json
+  createdAt DateTime @map("created_at")
+  updatedAt DateTime @map("updated_at")
+
+  room    Room     @relation(fields: [roomId], references: [roomId], onDelete: Cascade)
+  invites Invite[]
+
+  @@index([roomId])
+  @@map("layouts")
+}
+
+/// M5-1 초대. layoutId 는 만들 때의 최신 배치안으로 고정
+model Invite {
+  inviteToken String   @id @map("invite_token")
+  roomId      String   @map("room_id")
+  layoutId    String   @map("layout_id")
+  permission  String
+  createdBy   String   @map("created_by")
+  createdAt   DateTime @map("created_at")
+  expiresAt   DateTime @map("expires_at")
+
+  room   Room   @relation(fields: [roomId], references: [roomId], onDelete: Cascade)
+  layout Layout @relation(fields: [layoutId], references: [layoutId], onDelete: Cascade)
+
+  @@index([roomId])
+  @@map("invites")
 }

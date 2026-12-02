@@ -1,6 +1,6 @@
-// 방·배치안 저장소 (M0-2). 지금은 메모리 구현만 있다 — 서버를 다시 켜면 비워진다.
-// PostgreSQL(JSONB, Prisma) 구현은 같은 인터페이스로 바꿔 끼운다 (services/api/CLAUDE.md "구조").
-// 넣고 꺼낼 때 복사본을 돌려줘서, 라우트가 받은 객체를 고쳐도 저장된 값이 바뀌지 않게 한다.
+// 방·배치안·초대 저장소 (M0-2). 메모리 구현은 여기(서버를 다시 켜면 비워진다), PostgreSQL(JSONB) 구현은 store.prisma.ts.
+// 고르는 곳은 db.ts 한 군데 (DATABASE_URL 이 있으면 Prisma).
+// 메모리 구현은 넣고 꺼낼 때 복사본을 돌려줘서, 라우트가 받은 객체를 고쳐도 저장된 값이 바뀌지 않게 한다.
 import type { FurnitureLayout, Postit, RoomData } from "./types.js";
 
 /** 초대 (M5-1). layoutId 는 만들 때의 최신 배치안으로 고정된다. 시간은 ISO 8601 UTC. */

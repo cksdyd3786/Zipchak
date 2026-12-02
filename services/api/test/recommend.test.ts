@@ -9,8 +9,9 @@ import { CATALOG_PATH, filterCatalog } from "../src/routes/catalog.js";
 import { loadTemplates } from "../src/routes/templates.js";
 import { FIXTURES_DIR, readJsonFile } from "../src/paths.js";
 import { validate } from "../src/schema.js";
-import type { MarketFurnitureItem } from "../src/types.js";
+import type { MarketFurnitureItem, RoomData } from "../src/types.js";
 import { startServer, type TestServer } from "./helpers.js";
+import { describeStores, openStore, type OpenedStore } from "./stores.js";
 
 const layoutSample = readJsonFile(join(FIXTURES_DIR, "layout.sample.json")) as Record<string, unknown>;
 const catalog = readJsonFile(CATALOG_PATH) as MarketFurnitureItem[];
@@ -188,5 +189,62 @@ describe("POST /rooms/:roomId/recommend (M2-1)", () => {
     const { status, body } = await recommend({ answers: {} }, deadApi);
     expect(status).toBe(502);
     expect(body.error).toMatchObject({ code: "ENGINE_UNAVAILABLE", details: { path: "/v1/layouts:recommend" } });
+  });
+});
+
+// M0-2 저장된 방으로 추천 — 메모리·Prisma 둘 다 (엔진은 위의 가짜 엔진)
+describeStores("POST /rooms/:roomId/recommend — 저장된 방 (M0-2)", (kind) => {
+  const roomSample = readJsonFile(join(FIXTURES_DIR, "room.sample.json")) as Record<string, unknown>;
+  const { roomId: _r, ownerId: _o, createdAt: _c, updatedAt: _u, ...roomCreate } = roomSample;
+
+  let db: OpenedStore;
+  let saved: TestServer;
+  beforeAll(async () => {
+    db = await openStore(kind);
+    saved = await startServer(createApp({ config: loadConfig({ ENGINE_URL: engine.url }), store: db.store }));
+  });
+  afterAll(async () => {
+    await saved?.close();
+    await db?.close();
+  });
+
+  const post = async (path: string, token: string | null, body: unknown) => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (token) headers.authorization = `Bearer ${token}`;
+    const res = await fetch(saved.url + path, { method: "POST", headers, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  const createRoom = async (token: string) => (await post("/rooms", token, roomCreate)).body as RoomData;
+
+  it("내 저장된 방 → 200, 엔진에 저장된 RoomData 를 그대로 넘긴다", async () => {
+    const room = await createRoom("alice");
+    const { status, body } = await post(`/rooms/${room.roomId}/recommend`, "alice", { answers: { deskHours: "gt4" } });
+    expect(status).toBe(200);
+    expect(body).toHaveLength(3);
+    expect(lastBody?.room).toEqual(room);
+  });
+
+  it("남의 방 → 404 (엔진은 부르지 않는다), 토큰 없이 저장된 방 → 404, 틀린 토큰 → 401", async () => {
+    const room = await createRoom("alice");
+    const other = await post(`/rooms/${room.roomId}/recommend`, "mallory", { answers: {} });
+    expect(other.status).toBe(404);
+    expect(other.body.error.code).toBe("NOT_FOUND");
+    expect(lastBody).toBeUndefined();
+
+    expect((await post(`/rooms/${room.roomId}/recommend`, null, { answers: {} })).status).toBe(404);
+    expect(lastBody).toBeUndefined();
+
+    const fake = await fetch(`${saved.url}/rooms/${room.roomId}/recommend`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer user_01J0AAAAAAAAAAAAAAAAAAAAAA" },
+      body: JSON.stringify({ answers: {} }),
+    });
+    expect(fake.status).toBe(401);
+  });
+
+  it("템플릿 방은 지금처럼 인증 없이 된다", async () => {
+    const { status } = await post(`/rooms/${template.roomId}/recommend`, null, { answers: {} });
+    expect(status).toBe(200);
+    expect(lastBody?.room).toEqual(template);
   });
 });
