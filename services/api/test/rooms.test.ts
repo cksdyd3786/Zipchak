@@ -1,4 +1,4 @@
-// M0-2 방·배치안 저장/불러오기. 메모리 저장소 + 임시 Bearer 인증(#12 전).
+// M0-2 방·배치안 저장/불러오기. 메모리 저장소 + 데모 Bearer 인증(ALLOW_DEMO_AUTH 기본 true).
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
@@ -37,7 +37,7 @@ const createRoom = async (token = "alice", body: unknown = roomCreate) => call("
 const createLayout = async (roomId: string, token = "alice", body: unknown = layoutCreate) =>
   call("POST", `/rooms/${roomId}/layouts`, token, body);
 
-describe("인증 (#12 전 임시)", () => {
+describe("인증 (데모 Bearer)", () => {
   it.each([
     ["POST", "/rooms"],
     ["GET", "/rooms"],

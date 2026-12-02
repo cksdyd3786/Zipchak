@@ -2,7 +2,7 @@
 //   POST /rooms · GET /rooms · GET /rooms/:roomId
 //   GET·POST /rooms/:roomId/layouts · GET·PUT /layouts/:layoutId
 //
-// - 모든 경로는 Bearer 토큰이 필요하다 (auth.ts, #12 전 임시 인증).
+// - 모든 경로는 Bearer 토큰이 필요하다 (auth.ts — JWT, 개발에서는 데모 Bearer 도 허용).
 // - M5-1 게스트: GET /rooms/:roomId · GET /layouts/:layoutId 만 X-Invite-Token 으로도 읽는다 (그 초대의 roomId·layoutId 만,
 //   다르면 404). 그 밖의 경로에 초대 토큰만 오면 403 (guest.ts).
 // - 남의 방·배치안은 조회 시 404 (있는지도 알리지 않는다). PUT 만 openapi 대로 403.

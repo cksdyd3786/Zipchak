@@ -115,8 +115,12 @@ describe("loadConfig", () => {
       corsOrigins: ["http://localhost:5173"],
       engineUrl: "http://localhost:8000",
       publicWebUrl: "http://localhost:5173",
+      jwtSecret: expect.any(String),
+      jwtExpiresIn: "7d",
+      allowDemoAuth: true,
     });
     expect(loadConfig({})).not.toHaveProperty("publicApiUrl");
+    expect(loadConfig({})).not.toHaveProperty("databaseUrl");
   });
 
   it("환경변수 반영 + 잘못된 값은 시작 시 에러", () => {
@@ -127,6 +131,10 @@ describe("loadConfig", () => {
         ENGINE_URL: "http://e.test/",
         PUBLIC_WEB_URL: "https://web.test/",
         PUBLIC_API_URL: "https://api.test/",
+        JWT_SECRET: "s3cret",
+        JWT_EXPIRES_IN: "12h",
+        ALLOW_DEMO_AUTH: "false",
+        DATABASE_URL: "postgresql://u:p@db:5432/z",
       }),
     ).toEqual({
       port: 5000,
@@ -134,7 +142,12 @@ describe("loadConfig", () => {
       engineUrl: "http://e.test",
       publicWebUrl: "https://web.test",
       publicApiUrl: "https://api.test",
+      jwtSecret: "s3cret",
+      jwtExpiresIn: "12h",
+      allowDemoAuth: false,
+      databaseUrl: "postgresql://u:p@db:5432/z",
     });
+    expect(() => loadConfig({ ALLOW_DEMO_AUTH: "maybe" })).toThrow(/ALLOW_DEMO_AUTH/);
     expect(() => loadConfig({ PORT: "abc" })).toThrow(/PORT/);
     expect(() => loadConfig({ ENGINE_URL: "not a url" })).toThrow(/ENGINE_URL/);
     expect(() => loadConfig({ PUBLIC_WEB_URL: "not a url" })).toThrow(/PUBLIC_WEB_URL/);

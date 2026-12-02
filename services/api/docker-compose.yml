@@ -1,0 +1,16 @@
+# 로컬 개발용 PostgreSQL 16 (M0-1~). npm run db:up → npm run db:migrate
+# .env: DATABASE_URL=postgresql://zipchak:zipchak@localhost:5432/zipchak
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: zipchak
+      POSTGRES_PASSWORD: zipchak
+      POSTGRES_DB: zipchak
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
