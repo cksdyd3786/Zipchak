@@ -59,9 +59,10 @@ describeStores("M5-1 초대", (kind) => {
   const createInvite = (roomId: string, body: unknown = { permission: "view" }, token = "alice") =>
     call("POST", `/rooms/${roomId}/invites`, { token, body });
 
-  /** 이미 만료된 초대를 저장소에 바로 넣는다 */
+  /** 이미 만료된 초대를 저장소에 바로 넣는다. 토큰은 호출마다 새로 (DB 는 invite_token 기본키라 같은 값을 두 번 넣으면 거부) */
+  let expiredSeq = 0;
   const insertExpiredInvite = async (roomId: string, layoutId: string) => {
-    const inviteToken = "inv_01J0EXPIRED0000000000000000";
+    const inviteToken = `inv_01J0EXPIRED${String(++expiredSeq).padStart(14, "0")}`;
     await store.createInvite({
       inviteToken,
       roomId,
