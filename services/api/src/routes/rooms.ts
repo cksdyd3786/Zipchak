@@ -7,9 +7,11 @@
 //   다르면 404). 그 밖의 경로에 초대 토큰만 오면 403 (guest.ts).
 // - 남의 방·배치안은 조회 시 404 (있는지도 알리지 않는다). PUT 만 openapi 대로 403.
 // - roomId·ownerId·layoutId·version·시간은 서버가 채우고, 채운 결과 전체를 packages/schema 로 검증한 뒤 저장한다.
+// - M0-3: 성공 응답 직후 room_created(POST /rooms), layout_saved(POST .../layouts, PUT /layouts/:id)를 남긴다 (실패해도 응답은 그대로).
 import { Router, type RequestHandler } from "express";
 import { currentUser, requireUser } from "../auth.js";
 import { AppError } from "../errors.js";
+import { MemoryEventStore, recordEvent, type EventStore } from "../events.js";
 import { currentGuest, rejectGuest, requireUserOrGuest } from "../guest.js";
 import { newId, nowIso } from "../ids.js";
 import { validate } from "../schema.js";
@@ -20,7 +22,7 @@ import type { FurnitureLayout, RoomData } from "../types.js";
 const ROOM_SERVER_FIELDS = ["roomId", "ownerId", "createdAt", "updatedAt"] as const;
 const LAYOUT_SERVER_FIELDS = ["layoutId", "roomId", "version", "createdAt", "updatedAt"] as const;
 
-export function roomsRouter(store: Store): Router {
+export function roomsRouter(store: Store, events: EventStore = new MemoryEventStore()): Router {
   const router = Router();
   router.post(
     "/rooms",
@@ -39,7 +41,9 @@ export function roomsRouter(store: Store): Router {
       };
       checkSchema("room", room);
       checkClosed((room as RoomData).floorPolygon);
-      res.status(201).json(await store.createRoom(room as RoomData));
+      const saved = await store.createRoom(room as RoomData);
+      res.status(201).json(saved);
+      recordEvent(events, { type: "room_created", roomId: saved.roomId, actorId: user.userId, meta: { source: saved.source } });
     }),
   );
 
@@ -112,7 +116,15 @@ export function roomsRouter(store: Store): Router {
         updatedAt: now,
       };
       checkSchema("furniture-layout", layout);
-      res.status(201).json(await store.createLayout(layout as unknown as FurnitureLayout));
+      const saved = await store.createLayout(layout as unknown as FurnitureLayout);
+      res.status(201).json(saved);
+      recordEvent(events, {
+        type: "layout_saved",
+        roomId: saved.roomId,
+        layoutId: saved.layoutId,
+        actorId: user.userId,
+        meta: { action: "create", version: saved.version },
+      });
     }),
   );
 
@@ -167,6 +179,13 @@ export function roomsRouter(store: Store): Router {
       const result = await store.updateLayout(next, current.version);
       if ("conflict" in result) throw conflict(result.conflict);
       res.json(result.layout);
+      recordEvent(events, {
+        type: "layout_saved",
+        roomId: result.layout.roomId,
+        layoutId: result.layout.layoutId,
+        actorId: currentUser(res).userId,
+        meta: { action: "update", version: result.layout.version },
+      });
     }),
   );
 

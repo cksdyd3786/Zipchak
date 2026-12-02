@@ -20,6 +20,8 @@ export interface Config {
   jwtExpiresIn: string;
   /** JWT 검증에 실패한 Bearer 를 예전 임시 규칙(userFromToken)으로 받아 줄지. 웹·iOS 의 "Bearer demo" 용 */
   allowDemoAuth: boolean;
+  /** GET /admin/funnel 을 볼 수 있는 이메일 (ADMIN_EMAILS 쉼표 구분, 소문자). 비면 아무도 못 본다 (M0-3) */
+  adminEmails: string[];
 }
 
 export const DEFAULTS = {
@@ -49,6 +51,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     jwtSecret,
     jwtExpiresIn: env.JWT_EXPIRES_IN || DEFAULTS.JWT_EXPIRES_IN,
     allowDemoAuth: parseBool("ALLOW_DEMO_AUTH", env.ALLOW_DEMO_AUTH, !production),
+    adminEmails: (env.ADMIN_EMAILS ?? "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
     ...(env.DATABASE_URL ? { databaseUrl: env.DATABASE_URL } : {}),
     port: parsePort(env.PORT),
     corsOrigins: (env.CORS_ORIGIN || DEFAULTS.CORS_ORIGIN)

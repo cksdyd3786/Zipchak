@@ -3,15 +3,18 @@
 // - 방 찾기(findRoom): 템플릿(fixtures/templates)이면 인증 없이 그대로. 아니면 저장된 방(POST /rooms, M0-2) 중 Bearer 사용자의 방만 —
 //   남의 방·없는 방·토큰 없음은 404, 토큰이 있는데 틀리면 401. app.ts 가 savedOrTemplateLookup 을 넘긴다.
 // - 추천 결과는 아직 저장하지 않고 돌려주기만 한다.
+// - M0-3: 추천 성공 응답 직후 questions_answered(meta.answers)·recommend_viewed(meta.layouts 개수)를 남긴다. actor 는 검증된 Bearer 사용자, 없으면 null.
 // - 엔진이 죽으면 502 ENGINE_UNAVAILABLE. "템플릿별 기본 배치안" 폴백은 기본 배치안 데이터가 생기면 붙인다.
 import { Router, type RequestHandler } from "express";
 import { authenticate, type AuthUser } from "../auth.js";
 import { unavailable, type EngineClient } from "../engine.js";
 import { AppError } from "../errors.js";
+import { MemoryEventStore, recordEvent, type EventStore } from "../events.js";
 import { formatIssues, validate } from "../schema.js";
 import type { Store } from "../store.js";
 import type { RoomData } from "../types.js";
 import { MemoryCatalogStore, loadCatalog, type CatalogStore } from "../catalog.js";
+import { optionalUserId } from "./events.js";
 import { loadTemplates } from "./templates.js";
 
 /** openapi components/schemas/Weights 의 키 (소프트 점수 6항목) */
@@ -38,9 +41,15 @@ export interface RecommendRouterOptions {
   findRoom?: FindRoom;
   /** 엔진에 넘길 카탈로그 (status = available 만). DATABASE_URL 이 있으면 catalog_items, 없으면 fixture */
   catalog?: CatalogStore;
+  events?: EventStore;
 }
 
-export function recommendRouter({ engine, findRoom, catalog = new MemoryCatalogStore(loadCatalog()) }: RecommendRouterOptions): Router {
+export function recommendRouter({
+  engine,
+  findRoom,
+  catalog = new MemoryCatalogStore(loadCatalog()),
+  events = new MemoryEventStore(),
+}: RecommendRouterOptions): Router {
   const lookup = findRoom ?? templateLookup(loadTemplates());
   const router = Router();
 
@@ -59,7 +68,11 @@ export function recommendRouter({ engine, findRoom, catalog = new MemoryCatalogS
       if (!room) throw new AppError("NOT_FOUND", 404, "방을 찾을 수 없습니다", { roomId: req.params.roomId });
 
       const result = await engine.post("/v1/layouts:recommend", { room, ...body, catalog: await catalog.list() });
-      res.json(checkLayouts(result));
+      const layouts = checkLayouts(result);
+      res.json(layouts);
+      const actorId = optionalUserId(req) ?? null;
+      recordEvent(events, { type: "questions_answered", roomId: room.roomId, actorId, meta: { answers: body.answers } });
+      recordEvent(events, { type: "recommend_viewed", roomId: room.roomId, actorId, meta: { layouts: layouts.length } });
     }),
   );
   return router;

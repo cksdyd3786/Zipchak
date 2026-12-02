@@ -13,6 +13,11 @@ export class PrismaUserStore implements UserStore {
     return row ? toRecord(row) : undefined;
   }
 
+  async findById(userId: string) {
+    const row = await this.prisma.user.findUnique({ where: { userId } });
+    return row ? toRecord(row) : undefined;
+  }
+
   async createIfAbsent(user: UserRecord) {
     // email unique — 이미 있으면 바꾸지 않고 그대로 돌려준다
     const row = await this.prisma.user.upsert({

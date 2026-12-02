@@ -11,6 +11,8 @@ export interface UserRecord {
 
 export interface UserStore {
   findByEmail(email: string): Promise<UserRecord | undefined>;
+  /** GET /admin/funnel 이 JWT 의 sub 로 이메일을 찾는다 (M0-3) */
+  findById(userId: string): Promise<UserRecord | undefined>;
   /** 같은 이메일이 이미 있으면 새로 만들지 않고 저장된 사용자를 돌려준다 (동시 첫 로그인 대비) */
   createIfAbsent(user: UserRecord): Promise<UserRecord>;
 }
@@ -21,6 +23,11 @@ export class MemoryUserStore implements UserStore {
   async findByEmail(email: string) {
     const user = this.byEmail.get(email);
     return user && { ...user };
+  }
+
+  async findById(userId: string) {
+    for (const user of this.byEmail.values()) if (user.userId === userId) return { ...user };
+    return undefined;
   }
 
   async createIfAbsent(user: UserRecord) {

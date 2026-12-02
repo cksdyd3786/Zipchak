@@ -48,16 +48,80 @@ npm run db:up          # docker compose 로 postgres:16 (:5432, 볼륨 pgdata)
 npm run db:migrate     # prisma migrate dev (prisma generate 는 npm install 의 postinstall)
 ```
 
-**테스트** — rooms·layouts·invites·postits·추천(저장된 방)·저장소 테스트는 `[memory]`와 `[postgres]` 두 번, 카탈로그 테스트는 `[fixture]`와 `[postgres]`(catalog_items 를 비우고 시드한 뒤 조회, `npm run db:seed` 두 번 실행) 두 번 돈다. `[postgres]`는 `TEST_DATABASE_URL`이 있을 때만(없으면 skip — CI). 시작할 때 그 DB에 `migrate deploy`를 하고 파일마다 테이블을 비우므로(그때는 파일을 하나씩 돌린다), `TEST_DATABASE_URL`이 `DATABASE_URL`·`DIRECT_URL`과 같은 DB(호스트·포트·DB 이름·브랜치, pooled/direct 차이는 무시)면 **아무것도 지우지 않고 바로 실패**한다.
+**테스트** — rooms·layouts·invites·postits·추천(저장된 방)·저장소·이벤트(퍼널 SQL 포함) 테스트는 `[memory]`와 `[postgres]` 두 번, 카탈로그 테스트는 `[fixture]`와 `[postgres]`(catalog_items 를 비우고 시드한 뒤 조회, `npm run db:seed` 두 번 실행) 두 번 돈다. `[postgres]`는 `TEST_DATABASE_URL`이 있을 때만(없으면 skip — CI). 시작할 때 그 DB에 `migrate deploy`를 하고 파일마다 테이블을 비우므로(그때는 파일을 하나씩 돌린다), `TEST_DATABASE_URL`이 `DATABASE_URL`·`DIRECT_URL`과 같은 DB(호스트·포트·DB 이름·브랜치, pooled/direct 차이는 무시)면 **아무것도 지우지 않고 바로 실패**한다.
 
 | 환경변수 | 기본값 | 설명 |
 | --- | --- | --- |
-| `DATABASE_URL` | (없음 → 메모리·fixture) | 있으면 Prisma(PostgreSQL): `users`·`rooms`·`layouts`·`invites`·`catalog_items`(채우기는 `npm run db:seed`) |
+| `DATABASE_URL` | (없음 → 메모리·fixture) | 있으면 Prisma(PostgreSQL): `users`·`rooms`·`layouts`·`invites`·`catalog_items`(채우기는 `npm run db:seed`)·`events` |
 | `DIRECT_URL` | `DATABASE_URL` | 마이그레이션용 direct 주소 (Neon) |
 | `TEST_DATABASE_URL` | (없음 → Prisma 테스트 skip) | Prisma 테스트 전용 DB. 개발 DB와 같으면 테스트 실패 |
 | `JWT_SECRET` | 개발: 경고 + 개발용 값 | HS256 서명 비밀. `NODE_ENV=production`인데 없으면 서버가 뜨지 않는다 |
 | `JWT_EXPIRES_IN` | `7d` | JWT 유효 기간 |
 | `ALLOW_DEMO_AUTH` | production `false`, 그 밖 `true` | JWT 가 아닌 Bearer(`demo` 등)를 예전 임시 규칙으로 받아 줄지 |
+| `ADMIN_EMAILS` | (없음 → 아무도 못 봄) | `GET /admin/funnel`을 볼 수 있는 이메일, 쉼표 구분·대소문자 무시 (M0-3) |
+
+### 퍼널 이벤트 (M0-3)
+
+`events` 테이블 하나(`DATABASE_URL` 없으면 메모리): `id`(`evt_`+ULID) · `type` · `room_id` · `layout_id` · `item_id` · `actor_id` · `meta`(JSONB) · `created_at`. 이름은 `docs/openapi.yaml` `POST /events`의 type enum 이 기준이다.
+
+| 누가 남기나 | 이벤트 |
+| --- | --- |
+| 웹 → `POST /events` (`apps/web/src/market/MarketPanel.tsx`) | `item_previewed`, `purchase_click` |
+| API 가 성공 응답 직후 스스로 | `room_created`(POST /rooms) · `questions_answered`·`recommend_viewed`(추천 성공) · `layout_saved`(POST /rooms/:roomId/layouts, PUT /layouts/:id — `meta.action` create/update) · `invite_created` · `invite_opened`(GET /invites/:token, QR 이미지는 제외) · `postit_added`(POST /layouts/:id/postits, /internal/postits — `meta.via` api/realtime) |
+
+- `POST /events`는 본문을 openapi 스키마로 검증(틀리면 400)하고 202. Bearer·X-Invite-Token·익명 모두 받는다. `actor_id` = 검증된 사용자 `user_...` / 살아 있는 초대 토큰의 `guest_<sha256 앞 26자>`(포스트잇 author 와 같은 값) / `null`. 토큰이 틀리거나 만료돼도 막지 않고 익명으로 남긴다.
+- API 가 스스로 남기는 이벤트는 응답을 보낸 뒤 기다리지 않고 기록한다 — 기록이 실패해도 본 요청은 성공이고 `[api] 이벤트 … 기록 실패 (본 요청은 성공)` 경고만 남는다. 실패한 요청(4xx·5xx)은 남기지 않는다.
+- `GET /admin/funnel?from=&to=` — `POST /auth/login`으로 받은 JWT 의 사용자 이메일이 `ADMIN_EMAILS`에 있을 때만 200. 일반 사용자·데모 Bearer 403, 토큰 없음 401. `from`·`to`는 `YYYY-MM-DD`(UTC, `to`는 그날까지 포함) 또는 Z·오프셋이 붙은 ISO 시각(`to`는 제외). 응답:
+
+```json
+{ "from": "2026-12-01T00:00:00.000Z", "to": "2026-12-08T00:00:00.000Z",
+  "steps": [ { "step": 1, "type": "room_created", "rooms": 40, "roomsWithEvent": 40, "conversion": null },
+             { "step": 2, "type": "recommend_viewed", "rooms": 30, "roomsWithEvent": 52, "conversion": 0.75 }, "… 7단계" ] }
+```
+
+  단계: `room_created → recommend_viewed → layout_saved → purchase_click → invite_created → invite_opened → postit_added`. `rooms` = 기간 안에 그 단계와 **앞 단계를 모두** 가진 방(roomId) 수, `conversion` = `rooms` / 앞 단계 `rooms`(소수 4자리, 1단계·앞 단계 0이면 null), `roomsWithEvent` = 앞 단계와 상관없이 그 이벤트가 있는 방 수. 템플릿 방처럼 `room_created`가 없는 방은 `rooms`에서 빠지고 `roomsWithEvent`에만 잡힌다.
+
+**퍼널 SQL** — Prisma 모드의 `/admin/funnel`이 그대로 실행하는 문장 (`src/events.prisma.ts` `FUNNEL_SQL`, 테스트가 이 README 와 같은지 확인한다). `$1` = from(포함), `$2` = to(제외), ISO 문자열 또는 NULL. psql 에서는 `$1`·`$2`를 `NULL` 이나 `'2026-12-01'`로 바꿔 돌린다.
+
+```sql
+WITH scoped AS (
+  SELECT room_id, type
+  FROM events
+  WHERE room_id IS NOT NULL
+    AND ($1::text IS NULL OR created_at >= ($1::timestamptz AT TIME ZONE 'UTC'))
+    AND ($2::text IS NULL OR created_at <  ($2::timestamptz AT TIME ZONE 'UTC'))
+),
+per_room AS (
+  SELECT room_id,
+         bool_or(type = 'room_created')     AS s1,
+         bool_or(type = 'recommend_viewed') AS s2,
+         bool_or(type = 'layout_saved')     AS s3,
+         bool_or(type = 'purchase_click')   AS s4,
+         bool_or(type = 'invite_created')   AS s5,
+         bool_or(type = 'invite_opened')    AS s6,
+         bool_or(type = 'postit_added')     AS s7
+  FROM scoped
+  GROUP BY room_id
+),
+funnel AS (
+            SELECT 1 AS step, 'room_created'     AS type, count(*) FILTER (WHERE s1)                                    AS rooms, count(*) FILTER (WHERE s1) AS rooms_with_event FROM per_room
+  UNION ALL SELECT 2,         'recommend_viewed',         count(*) FILTER (WHERE s1 AND s2),                                      count(*) FILTER (WHERE s2) FROM per_room
+  UNION ALL SELECT 3,         'layout_saved',             count(*) FILTER (WHERE s1 AND s2 AND s3),                               count(*) FILTER (WHERE s3) FROM per_room
+  UNION ALL SELECT 4,         'purchase_click',           count(*) FILTER (WHERE s1 AND s2 AND s3 AND s4),                        count(*) FILTER (WHERE s4) FROM per_room
+  UNION ALL SELECT 5,         'invite_created',           count(*) FILTER (WHERE s1 AND s2 AND s3 AND s4 AND s5),                 count(*) FILTER (WHERE s5) FROM per_room
+  UNION ALL SELECT 6,         'invite_opened',            count(*) FILTER (WHERE s1 AND s2 AND s3 AND s4 AND s5 AND s6),          count(*) FILTER (WHERE s6) FROM per_room
+  UNION ALL SELECT 7,         'postit_added',             count(*) FILTER (WHERE s1 AND s2 AND s3 AND s4 AND s5 AND s6 AND s7),   count(*) FILTER (WHERE s7) FROM per_room
+)
+SELECT step,
+       type,
+       rooms::int            AS rooms,
+       rooms_with_event::int AS rooms_with_event,
+       CASE WHEN step = 1 THEN NULL
+            ELSE round(rooms::numeric / NULLIF(lag(rooms) OVER (ORDER BY step), 0), 4)::float8
+       END AS conversion
+FROM funnel
+ORDER BY step
+```
 
 ```bash
 curl localhost:4000/health
@@ -76,6 +140,8 @@ curl -X POST localhost:4000/rooms -H "authorization: Bearer demo" \
 curl localhost:4000/rooms -H "authorization: Bearer demo"       # M0-2 내 방 목록
 curl -X POST localhost:4000/rooms/<roomId>/invites -H "authorization: Bearer demo"   -H "content-type: application/json" -d '{"permission":"postit"}'   # M5-1 초대 링크·QR (기본 7일, expiresIn 초 ≥ 60)
 curl localhost:4000/invites/<inviteToken>                       # M5-1 게스트 입장 (인증 없음) → roomId·layoutId·permission·guestId
+curl -X POST localhost:4000/events -H "content-type: application/json" \n  -d '{"type":"purchase_click","roomId":"<roomId>","itemId":"cat_desk_micke_730"}'   # M0-3 퍼널 이벤트 → 202
+curl "localhost:4000/admin/funnel?from=2026-12-01&to=2026-12-07" -H "authorization: Bearer <관리자 accessToken>"   # M0-3 단계별 전환율 (ADMIN_EMAILS)
 curl localhost:4000/rooms/<roomId> -H "x-invite-token: <inviteToken>"   # 게스트는 초대의 방·배치안만 읽기
 ```
 
@@ -89,5 +155,5 @@ curl localhost:4000/rooms/<roomId> -H "x-invite-token: <inviteToken>"   # 게스
 - 게스트는 `X-Invite-Token: <inviteToken>`으로 `GET /rooms/:roomId`, `GET /layouts/:layoutId`만 쓸 수 있다 — 그 초대의 방·배치안이 아니면 404, 만료 410, 없는 토큰 401. 그 밖의 경로(쓰기 전부, 목록)에 초대 토큰만 오면 403. `Authorization`이 같이 오면 Bearer로 판단한다.
 - 에러는 항상 `{ "error": { "code", "message", "details" } }`. 스키마 검증 실패는 400 `VALIDATION_FAILED`, `details.errors[]`에 `{ path, message }`.
 
-구조: `src/app.ts`(createApp — 라우트 조립) · `src/index.ts`(listen) · `src/config.ts` · `src/errors.ts` · `src/schema.ts`(ajv) · `src/store.ts`·`src/store.prisma.ts`(방·배치안·초대 저장소) · `src/catalog.ts`·`src/catalog.prisma.ts`(카탈로그 파일 읽기·저장소·시드) · `src/seed.ts`(`npm run db:seed`) · `src/dbUrl.ts`(DB 주소·타임아웃·테스트 DB 안전장치) · `scripts/prisma.mjs`(Prisma CLI 감싸기) · `src/auth.ts`(JWT·데모 Bearer) · `src/users.ts`·`src/users.prisma.ts`(사용자 저장소) · `src/db.ts`(메모리/Prisma 고르기, 빈 카탈로그 경고) · `prisma/`(스키마·마이그레이션) · `src/guest.ts`(X-Invite-Token) · `src/routes/*`.
+구조: `src/app.ts`(createApp — 라우트 조립) · `src/index.ts`(listen) · `src/config.ts` · `src/errors.ts` · `src/schema.ts`(ajv) · `src/store.ts`·`src/store.prisma.ts`(방·배치안·초대 저장소) · `src/catalog.ts`·`src/catalog.prisma.ts`(카탈로그 파일 읽기·저장소·시드) · `src/seed.ts`(`npm run db:seed`) · `src/dbUrl.ts`(DB 주소·타임아웃·테스트 DB 안전장치) · `scripts/prisma.mjs`(Prisma CLI 감싸기) · `src/auth.ts`(JWT·데모 Bearer) · `src/users.ts`·`src/users.prisma.ts`(사용자 저장소) · `src/events.ts`·`src/events.prisma.ts`(퍼널 이벤트 저장소·퍼널 SQL) · `src/db.ts`(메모리/Prisma 고르기, 빈 카탈로그 경고) · `prisma/`(스키마·마이그레이션) · `src/guest.ts`(X-Invite-Token) · `src/routes/*`.
 규칙과 담당 기능은 `CLAUDE.md`, 계약은 `docs/openapi.yaml`(요약 `docs/api.md`).

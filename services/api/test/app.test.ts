@@ -118,6 +118,7 @@ describe("loadConfig", () => {
       jwtSecret: expect.any(String),
       jwtExpiresIn: "7d",
       allowDemoAuth: true,
+      adminEmails: [],
     });
     expect(loadConfig({})).not.toHaveProperty("publicApiUrl");
     expect(loadConfig({})).not.toHaveProperty("databaseUrl");
@@ -135,6 +136,7 @@ describe("loadConfig", () => {
         JWT_EXPIRES_IN: "12h",
         ALLOW_DEMO_AUTH: "false",
         DATABASE_URL: "postgresql://u:p@db:5432/z",
+        ADMIN_EMAILS: " Boss@Example.ac.kr, ,ops@example.ac.kr ",
       }),
     ).toEqual({
       port: 5000,
@@ -146,6 +148,7 @@ describe("loadConfig", () => {
       jwtExpiresIn: "12h",
       allowDemoAuth: false,
       databaseUrl: "postgresql://u:p@db:5432/z",
+      adminEmails: ["boss@example.ac.kr", "ops@example.ac.kr"],
     });
     expect(() => loadConfig({ ALLOW_DEMO_AUTH: "maybe" })).toThrow(/ALLOW_DEMO_AUTH/);
     expect(() => loadConfig({ PORT: "abc" })).toThrow(/PORT/);

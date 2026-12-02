@@ -2,7 +2,9 @@
 // PrismaStore 는 TEST_DATABASE_URL 이 있을 때만 — 없으면 skip (CI). 테스트 DB 준비(migrate deploy)는 globalSetup.ts.
 import { describe } from "vitest";
 import { assertSafeTestDatabase, withTimeouts } from "../src/dbUrl.js";
+import { MemoryEventStore, type EventStore } from "../src/events.js";
 import { MemoryStore, type Store } from "../src/store.js";
+import { MemoryUserStore, type UserStore } from "../src/users.js";
 import { readDbEnv } from "./env.js";
 
 export type StoreKind = "memory" | "postgres";
@@ -13,6 +15,10 @@ export const hasTestDatabase = Boolean(dbEnv.TEST_DATABASE_URL);
 
 export interface OpenedStore {
   store: Store;
+  /** 같은 DB 의 이벤트 저장소 (M0-3) */
+  events: EventStore;
+  /** 같은 DB 의 사용자 저장소 */
+  users: UserStore;
   close(): Promise<void>;
 }
 
@@ -25,7 +31,7 @@ export function describeStores(title: string, body: (kind: StoreKind) => void): 
 
 /** 빈 저장소를 연다. postgres 면 테스트 DB 의 테이블을 비운다 (개발 DB 와 같으면 비우기 전에 던진다) */
 export async function openStore(kind: StoreKind): Promise<OpenedStore> {
-  if (kind === "memory") return { store: new MemoryStore(), close: async () => {} };
+  if (kind === "memory") return { store: new MemoryStore(), events: new MemoryEventStore(), users: new MemoryUserStore(), close: async () => {} };
 
   const url = dbEnv.TEST_DATABASE_URL;
   if (!url) throw new Error("TEST_DATABASE_URL 이 없습니다");
@@ -33,7 +39,14 @@ export async function openStore(kind: StoreKind): Promise<OpenedStore> {
 
   const { PrismaClient } = await import("@prisma/client");
   const { PrismaStore } = await import("../src/store.prisma.js");
+  const { PrismaEventStore } = await import("../src/events.prisma.js");
+  const { PrismaUserStore } = await import("../src/users.prisma.js");
   const prisma = new PrismaClient({ datasourceUrl: withTimeouts(url) });
-  await prisma.$executeRawUnsafe('TRUNCATE TABLE "invites", "layouts", "rooms", "users" CASCADE');
-  return { store: new PrismaStore(prisma), close: () => prisma.$disconnect() };
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE "invites", "layouts", "rooms", "users", "events" CASCADE');
+  return {
+    store: new PrismaStore(prisma),
+    events: new PrismaEventStore(prisma),
+    users: new PrismaUserStore(prisma),
+    close: () => prisma.$disconnect(),
+  };
 }
