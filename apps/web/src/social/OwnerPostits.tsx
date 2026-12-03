@@ -125,7 +125,7 @@ export function OwnerPostits({ room, layout }: { room: RoomData; layout: Furnitu
         {error && <p role="alert">{error}</p>}
       </div>
       {session && saved && selected ? (
-        <PostitRoom key={selected.layoutId + ':' + selected.version} room={saved.room} layout={selected} session={{ role: 'owner', apiUrl: socialApiUrl, accessToken: session.token }} />
+        <PostitRoom key={selected.layoutId + ':' + selected.version} room={saved.room} layout={selected} visit={{ layoutId: selected.layoutId, token: session.token, nickname: '방 주인', role: 'owner' }} session={{ role: 'owner', apiUrl: socialApiUrl, accessToken: session.token }} />
       ) : <PostitRoom room={room} layout={layout} />}
     </div>
   )
