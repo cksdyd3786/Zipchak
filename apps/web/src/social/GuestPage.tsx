@@ -30,7 +30,7 @@ export function GuestPage({ invite, signupUrl, connection, localPreview = false 
         <section className="guest-card" aria-labelledby="guest-title">
           <h1 id="guest-title">{expired ? '초대가 만료됐어요' : '초대 링크를 찾을 수 없어요'}</h1>
           <p>방 주인에게 새 링크를 받아 다시 들어와 주세요.</p>
-          {expired && signupUrl && <a className="guest-button" href={signupUrl}>가입하기</a>}
+          {expired && <a className="guest-button" href={signupUrl ?? '/'}>가입하기</a>}
         </section>
       </main>
     )
