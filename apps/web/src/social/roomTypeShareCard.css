@@ -1,0 +1,124 @@
+.room-type-share {
+  --share-ink: #f3f4f7;
+  --share-muted: #adb3c2;
+  --share-border: #3a3b42;
+  width: min(100%, 28rem);
+  padding: 1.25rem;
+  border: 1px solid var(--share-border);
+  border-radius: 1rem;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgb(47 111 237 / 18%), transparent 48%),
+    linear-gradient(145deg, #20232b, #15161a 72%);
+  color: var(--share-ink);
+  font: 1rem/1.55 system-ui, "Malgun Gothic", sans-serif;
+  box-shadow: 0 1rem 2.5rem rgb(0 0 0 / 18%);
+}
+
+.room-type-share *,
+.room-type-share *::before,
+.room-type-share *::after {
+  box-sizing: border-box;
+}
+
+.room-type-share__eyebrow {
+  color: #a9c3ff;
+  font-size: .7rem;
+  font-weight: 750;
+  letter-spacing: .14em;
+}
+
+.room-type-share__content {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  margin: 1rem 0 1.2rem;
+}
+
+.room-type-share__mark {
+  display: grid;
+  flex: 0 0 3rem;
+  width: 3rem;
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid rgb(169 195 255 / 30%);
+  border-radius: .9rem;
+  background: rgb(47 111 237 / 16%);
+  color: #b9ceff;
+  font-size: 1.45rem;
+}
+
+.room-type-share__copy {
+  min-width: 0;
+}
+
+.room-type-share__room,
+.room-type-share__summary {
+  margin: 0;
+}
+
+.room-type-share__room {
+  color: var(--share-muted);
+  font-size: .82rem;
+}
+
+.room-type-share__copy h2 {
+  margin: .15rem 0 .4rem;
+  font-size: clamp(1.4rem, 4vw, 1.8rem);
+  line-height: 1.25;
+  letter-spacing: -.04em;
+}
+
+.room-type-share__summary {
+  color: #d0d3dc;
+  font-size: .93rem;
+}
+
+.room-type-share__action {
+  display: flex;
+  width: 100%;
+  min-height: 2.8rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: .65rem .9rem;
+  border: 0;
+  border-radius: .6rem;
+  background: #2f6fed;
+  color: white;
+  font: inherit;
+  font-size: .92rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.room-type-share__action:hover {
+  background: #255cca;
+}
+
+.room-type-share__action:focus-visible {
+  outline: 2px solid #a9c3ff;
+  outline-offset: 3px;
+}
+
+.room-type-share__action span {
+  font-size: 1.1rem;
+}
+
+.room-type-share__invite {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--share-border);
+}
+
+.room-type-share__invite .invite-panel {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.room-type-share__invite .invite-panel h1 {
+  font-size: 1.15rem;
+}
+
+.room-type-share__invite .invite-panel__permissions {
+  margin-top: .9rem;
+}
