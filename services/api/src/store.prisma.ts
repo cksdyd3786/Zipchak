@@ -111,6 +111,25 @@ export class PrismaStore implements Store {
     return rows.length ? asLayout(rows[0].data) : undefined;
   }
 
+  async resolvePostit(layoutId: string, postitId: string, updatedAt: string) {
+    const [row] = await this.prisma.$queryRaw<{ data: Prisma.JsonValue }[]>`
+      UPDATE "layouts"
+      SET "data" = jsonb_set(
+            jsonb_set("data", '{postits}', (
+              SELECT jsonb_agg(
+                CASE WHEN item ->> 'postitId' = ${postitId}
+                     THEN jsonb_set(item, '{resolved}', 'true'::jsonb) ELSE item END
+                ORDER BY ordinal)
+              FROM jsonb_array_elements("data" -> 'postits') WITH ORDINALITY AS notes(item, ordinal)
+            )),
+            '{updatedAt}', to_jsonb(${updatedAt}::text)),
+          "updated_at" = ${updatedAt}::timestamptz AT TIME ZONE 'UTC'
+      WHERE "layout_id" = ${layoutId}
+        AND ("data" -> 'postits') @> jsonb_build_array(jsonb_build_object('postitId', ${postitId}::text))
+      RETURNING "data"`;
+    return row && asLayout(row.data).postits.find((item) => item.postitId === postitId);
+  }
+
   async createInvite(invite: Invite) {
     const row = await this.prisma.invite.create({
       data: { ...invite, createdAt: new Date(invite.createdAt), expiresAt: new Date(invite.expiresAt) },

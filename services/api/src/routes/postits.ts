@@ -146,6 +146,23 @@ export function internalRouter({ store, internalToken, events = new MemoryEventS
       recordEvent(events, postitEvent(layout, saved, "realtime"));
     }),
   );
+  router.post(
+    "/internal/layouts/:layoutId/postits/:postitId/resolve",
+    rejectGuest,
+    requireUser,
+    handle(async (req, res) => {
+      const { layoutId, postitId } = req.params;
+      const layout = await store.getLayout(layoutId);
+      if (!layout) throw layoutNotFound(layoutId);
+      const room = await store.getRoom(layout.roomId);
+      if (!room || room.ownerId !== currentUser(res).userId) {
+        throw forbidden("배치안 주인만 포스트잇을 해결할 수 있습니다", { layoutId });
+      }
+      const postit = await store.resolvePostit(layoutId, postitId, nowIso());
+      if (!postit) throw new AppError("NOT_FOUND", 404, "포스트잇을 찾을 수 없습니다", { layoutId, postitId });
+      res.json(postit);
+    }),
+  );
   return router;
 }
 

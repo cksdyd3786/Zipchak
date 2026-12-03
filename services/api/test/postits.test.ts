@@ -350,6 +350,29 @@ describeStores("M5-2 포스트잇", (kind) => {
     });
   });
 
+  it("내부 토큰과 배치안 주인만 포스트잇을 해결 처리할 수 있다", async () => {
+    const { roomId, layoutId } = await setupRoom();
+    const added = await call("POST", `/layouts/${layoutId}/postits`, { token: "alice", body: proposal() });
+    expect(added.status).toBe(201);
+    const path = `/internal/layouts/${layoutId}/postits/${added.body.postitId}/resolve`;
+    const guest = await invite(roomId, "postit");
+    expect((await call("POST", path, { token: "alice" })).status).toBe(401);
+    expect((await call("POST", path, { internal: TOKEN, invite: guest })).status).toBe(403);
+    expect((await call("POST", path, { internal: TOKEN, token: "bob" })).status).toBe(403);
+    expect((await getLayout(layoutId)).postits[0].resolved).toBe(false);
+
+    const [first, second, other] = await Promise.all([
+      call("POST", path, { internal: TOKEN, token: "alice" }),
+      call("POST", path, { internal: TOKEN, token: "alice" }),
+      call("POST", `/layouts/${layoutId}/postits`, { token: "alice", body: guestbook }),
+    ]);
+    expect([first.status, second.status, other.status]).toEqual([200, 200, 201]);
+    expect(first.body).toEqual({ ...added.body, resolved: true });
+    const layout = await getLayout(layoutId);
+    expect(layout.postits).toEqual([first.body, other.body]);
+    expect(layout.version).toBe(1);
+  });
+
   describe("POST /internal/postits", () => {
     const author = { type: "guest", id: "guest_rt01", displayName: "손님" };
 
