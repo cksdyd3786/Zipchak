@@ -1,14 +1,14 @@
 import { VisitPresence, type VisitConnection } from './VisitPresence'
 import { Html } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { CanvasTexture, DoubleSide, Quaternion, SRGBColorSpace, Vector3, type MeshBasicMaterial } from 'three'
 import { degToRad, mmToM, mToMm } from '../lib/units'
 import { Furniture } from '../scene/Furniture'
 import { RoomScene } from '../scene/RoomScene'
 import type { FurnitureLayout, RoomData } from '../types/schema'
 import { toPostitAnchor } from './postitAnchor'
-import { applyPostitReview, createPostit, loadSavedPostits, PostitApiError, reviewPostit, type PlacementProposal, type PostitAnchor, type PostitSession, type ProposalReview, type SavedPostit } from './postitApi'
+import { applyPostitReview, createPostit, loadSavedPostits, PostitApiError, reviewPostit, type PlacementProposal, type PostitAnchor, type PostitColor, type PostitSession, type ProposalReview, type SavedPostit } from './postitApi'
 import './postitLayer.css'
 
 const noteLabels = { guestbook: '방명록', proposal: '배치 제안' } as const
@@ -20,13 +20,24 @@ type RoomNote = {
   type: NoteType
   anchor: PostitAnchor
   text: string
+  color: PostitColor
   proposal?: PlacementProposal
 }
 
-type StoredRoomNote = Omit<RoomNote, 'id' | 'type'> & { id: number; type?: NoteType }
+type StoredRoomNote = Omit<RoomNote, 'id' | 'type' | 'color'> & { id: number; type?: NoteType; color?: PostitColor }
 
 const noteLimit = 140
-const paperColor = '#ffe380'
+const noteColors: Record<PostitColor, { label: string; paper: string }> = {
+  yellow: { label: '노랑', paper: '#ffe380' },
+  pink: { label: '분홍', paper: '#f9bfd2' },
+  blue: { label: '파랑', paper: '#b9dcfa' },
+  green: { label: '초록', paper: '#c9e6a8' },
+  purple: { label: '보라', paper: '#dfcdf6' },
+}
+
+function normalizeNoteColor(color: unknown): PostitColor {
+  return typeof color === 'string' && Object.hasOwn(noteColors, color) ? color as PostitColor : 'yellow'
+}
 
 
 function isVector(value: unknown): value is { x: number; y: number; z: number } {
@@ -62,14 +73,14 @@ function readNotes(storageKey: string): RoomNote[] {
     if (!stored) return []
     const parsed: unknown = JSON.parse(stored)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter(isRoomNote).map((note) => ({ ...note, type: note.type ?? 'guestbook' }))
+    return parsed.filter(isRoomNote).map((note) => ({ ...note, type: note.type ?? 'guestbook', color: normalizeNoteColor(note.color) }))
   } catch {
     return []
   }
 }
 
 function fromSavedPostit(note: SavedPostit): RoomNote {
-  return { id: note.postitId, type: note.type, text: note.text, anchor: note.anchor, proposal: note.resolved ? undefined : note.proposal ?? undefined }
+  return { id: note.postitId, type: note.type, text: note.text, color: normalizeNoteColor(note.color), anchor: note.anchor, proposal: note.resolved ? undefined : note.proposal ?? undefined }
 }
 
 type SurfaceProps = {
@@ -107,12 +118,14 @@ type PreviewControls = {
   onTogglePreview?: () => void
 }
 
-function PostitPaperMaterial({ text }: { text?: string }) {
+function PostitPaperMaterial({ text, paperColor }: { text?: string; paperColor: string }) {
   const materialRef = useRef<MeshBasicMaterial>(null)
 
   useEffect(() => {
     const material = materialRef.current
-    if (!material || !text) return
+    if (!material) return
+    material.color.set(paperColor)
+    if (!text) return
 
     const canvas = document.createElement('canvas')
     canvas.width = 256
@@ -164,21 +177,24 @@ function PostitPaperMaterial({ text }: { text?: string }) {
       material.needsUpdate = true
       texture.dispose()
     }
-  }, [text])
+  }, [text, paperColor])
 
-  return <meshBasicMaterial ref={materialRef} color={paperColor} side={DoubleSide} />
+  return <meshBasicMaterial ref={materialRef} side={DoubleSide} />
 }
 
-function PostitMarker({ anchor, text, type, previewing, onTogglePreview }: PreviewControls & {
+function PostitMarker({ anchor, text, type, color = 'yellow', portal, previewing, onTogglePreview }: PreviewControls & {
   anchor: PostitAnchor
   text?: string
   type?: NoteType
+  color?: PostitColor
+  portal?: RefObject<HTMLDivElement | null>
 }) {
   const [hovered, setHovered] = useState(false)
   const [pinned, setPinned] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const contentId = useId()
+  const paperColor = noteColors[color].paper
   const saved = text !== undefined && type !== undefined
   const expanded = hovered || pinned
   const normal = new Vector3(anchor.normal.x, anchor.normal.y, anchor.normal.z).normalize()
@@ -229,14 +245,16 @@ function PostitMarker({ anchor, text, type, previewing, onTogglePreview }: Previ
         } : undefined}
       >
         <planeGeometry args={[0.22, 0.22]} />
-        <PostitPaperMaterial text={text} />
+        <PostitPaperMaterial text={text} paperColor={paperColor} />
       </mesh>
       {saved && (
+        // Html accepts a null portal ref at runtime, despite its declaration.
         <Html
           position={position.clone().addScaledVector(normal, 0.006)}
           center
+          portal={portal as RefObject<HTMLElement> | undefined}
           zIndexRange={[16777300, 16777290]}
-          style={{ pointerEvents: expanded ? 'auto' : 'none' }}
+          style={{ pointerEvents: 'none' }}
         >
           <div
             className="postit-popover"
@@ -254,11 +272,12 @@ function PostitMarker({ anchor, text, type, previewing, onTogglePreview }: Previ
               aria-expanded={expanded}
               aria-controls={expanded ? contentId : undefined}
               onClick={() => setPinned(true)}
-              className="postit-popover__keyboard-trigger"
+              onPointerEnter={(event) => { if (event.pointerType === 'mouse') showHover() }}
+              className="postit-popover__trigger"
             />
               {expanded && (
                 <div className="postit-popover__offset">
-                  <div id={contentId} className="postit-popover__note">
+                  <div id={contentId} className="postit-popover__note" style={{ backgroundColor: paperColor }}>
                     <div className="postit-popover__header">
                       <strong>{noteLabels[type]}</strong>
                       <button
@@ -353,6 +372,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
   const [anchor, setAnchor] = useState<PostitAnchor>()
   const [text, setText] = useState('')
   const [noteType, setNoteType] = useState<NoteType>('guestbook')
+  const [noteColor, setNoteColor] = useState<PostitColor>('yellow')
   const [destination, setDestination] = useState<FloorPosition>()
   const [hoverDestination, setHoverDestination] = useState<FloorPosition>()
   const [savedLayout, setSavedLayout] = useState<FurnitureLayout>()
@@ -399,6 +419,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
   const [serverBusy, setServerBusy] = useState(false)
   const [review, setReview] = useState<ProposalReview>()
   const pendingRequest = useRef(false)
+  const popoverPortal = useRef<HTMLDivElement>(null)
   const mayWrite = !session || session.role === 'owner' || session.permission === 'postit'
   const trimmedText = text.trim()
   const characterCount = Array.from(trimmedText).length
@@ -481,7 +502,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
       }
       await runRequest('포스트잇을 저장하지 못했어요. 다시 시도해 주세요.', async () => {
         const note = await createPostit(session, layout.layoutId, {
-          type: noteType, anchor, text: trimmedText, color: 'yellow', proposal: draftProposal,
+          type: noteType, anchor, text: trimmedText, color: noteColor, proposal: draftProposal,
         })
         receivePostit(note)
         publishPostit.current?.(note.postitId)
@@ -493,7 +514,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
     const latestNotes = new Map([...readNotes(storageKey), ...notes].map((note) => [note.id, note]))
     const currentNotes = Array.from(latestNotes.values())
     const id = currentNotes.reduce((latest, note) => typeof note.id === 'number' ? Math.max(latest, note.id) : latest, 0) + 1
-    const updatedNotes = [...currentNotes, { id, type: noteType, anchor, text: trimmedText, proposal: draftProposal }]
+    const updatedNotes = [...currentNotes, { id, type: noteType, anchor, text: trimmedText, color: noteColor, proposal: draftProposal }]
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(updatedNotes))
       setStorageError(false)
@@ -615,6 +636,10 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
                     : '바닥 위에서 마우스를 움직이고, 원하는 위치를 클릭해 확정하세요.'}
                 </small>
               )}
+              <label htmlFor="postit-color">포스트잇 색상</label>
+              <select id="postit-color" value={noteColor} disabled={serverBusy} onChange={(event) => setNoteColor(normalizeNoteColor(event.currentTarget.value))}>
+                {Object.entries(noteColors).map(([color, { label }]) => <option key={color} value={color}>{label}</option>)}
+              </select>
               <label htmlFor="postit-text">포스트잇 내용</label>
               <textarea id="postit-text" rows={2} disabled={serverBusy} placeholder="메모를 입력하세요" value={text} onChange={(event) => setText(event.currentTarget.value)} />
               <div className="postit-editor__actions">
@@ -635,6 +660,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
         </section>
         <section className="postit-view" aria-label="3D 방">
           <div className="postit-view__canvas">
+            <div ref={popoverPortal} className="postit-view__popovers" />
             <RoomScene
               room={room}
               layout={layout}
@@ -669,13 +695,15 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
                           anchor={note.anchor}
                           text={note.text}
                           type={note.type}
+                          color={note.color}
+                          portal={popoverPortal}
                           previewing={previewNoteId === note.id}
                           onTogglePreview={note.proposal && (!session || session.role === 'owner')
                             ? () => toggleProposal(note)
                             : undefined}
                         />
                       ))}
-                      {anchor?.furnitureInstanceId === item.instanceId && <PostitMarker anchor={anchor} />}
+                      {anchor?.furnitureInstanceId === item.instanceId && <PostitMarker anchor={anchor} color={noteColor} />}
                     </PostitLayer>
                   ))}
                   {notes.filter(({ anchor }) =>
@@ -683,9 +711,9 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
                     || (anchor.targetType === 'wall' && room.walls.some((wall) => wall.id === anchor.targetId))
                     || (anchor.targetType === 'opening' && room.openings.some((opening) => opening.id === anchor.targetId))
                   ).map((note) => (
-                    <PostitMarker key={note.id} anchor={note.anchor} text={note.text} type={note.type} />
+                    <PostitMarker key={note.id} anchor={note.anchor} text={note.text} type={note.type} color={note.color} portal={popoverPortal} />
                   ))}
-                  {anchor?.targetType === 'wall' && <PostitMarker anchor={anchor} />}
+                  {anchor?.targetType === 'wall' && <PostitMarker anchor={anchor} color={noteColor} />}
                   {destination && !positionBlocked && (
                     <mesh
                       position={[mmToM(destination.x), 0.01, mmToM(destination.z)]}

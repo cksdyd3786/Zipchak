@@ -21,15 +21,17 @@ export type PlacementProposal = {
   suggestedRotationDeg: RotationDeg
 }
 
+export type PostitColor = 'yellow' | 'pink' | 'blue' | 'green' | 'purple'
+
 export type PostitDraft = {
   type: 'guestbook' | 'proposal'
   text: string
-  color: 'yellow'
+  color: PostitColor
   anchor: PostitAnchor
   proposal?: PlacementProposal
 }
 
-export type SavedPostit = Omit<PostitDraft, 'color' | 'proposal'> & {
+export type SavedPostit = Omit<PostitDraft, 'proposal'> & {
   postitId: string
   resolved: boolean
   proposal?: PlacementProposal | null
