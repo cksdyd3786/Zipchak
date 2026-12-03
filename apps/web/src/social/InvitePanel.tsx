@@ -1,11 +1,12 @@
 import { useId, useState, type FormEvent } from 'react'
-import { createInvite, type InvitePermission } from './inviteApi'
+import { createInvite, type CreatedInvite, type InvitePermission } from './inviteApi'
 import './invitePanel.css'
 
 interface InvitePanelProps {
   apiUrl: string
   roomId: string
   accessToken: string
+  onInviteCreated?: (invite: CreatedInvite | undefined) => void
 }
 
 const permissions: { value: InvitePermission; label: string; description: string }[] = [
@@ -13,7 +14,7 @@ const permissions: { value: InvitePermission; label: string; description: string
   { value: 'postit', label: '포스트잇 작성', description: '방을 보고 포스트잇도 남길 수 있어요.' },
 ]
 
-export function InvitePanel({ apiUrl, roomId, accessToken }: InvitePanelProps) {
+export function InvitePanel({ apiUrl, roomId, accessToken, onInviteCreated }: InvitePanelProps) {
   const id = useId()
   const [permission, setPermission] = useState<InvitePermission>('view')
   const [invite, setInvite] = useState<Awaited<ReturnType<typeof createInvite>>>()
@@ -25,9 +26,12 @@ export function InvitePanel({ apiUrl, roomId, accessToken }: InvitePanelProps) {
     if (pending) return
     setError(false)
     setInvite(undefined)
+    onInviteCreated?.(undefined)
     setPending(true)
     try {
-      setInvite(await createInvite(apiUrl, roomId, accessToken, permission))
+      const created = await createInvite(apiUrl, roomId, accessToken, permission)
+      setInvite(created)
+      onInviteCreated?.(created)
     } catch {
       setError(true)
     } finally {
