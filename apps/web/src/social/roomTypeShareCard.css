@@ -73,6 +73,28 @@
   font-size: .93rem;
 }
 
+.room-type-share__thumbnail {
+  display: block;
+  width: 100%;
+  height: 13rem;
+  margin: 0 0 1rem;
+  border: 1px solid var(--share-border);
+  border-radius: .75rem;
+  background: #1e1f24;
+}
+
+.room-type-share__thumbnail polygon {
+  fill: #d6d0c3;
+  stroke: #f4f1e9;
+  stroke-width: 50;
+  stroke-linejoin: round;
+}
+
+.room-type-share__thumbnail rect {
+  stroke: rgb(27 29 35 / 55%);
+  stroke-width: 24;
+}
+
 .room-type-share__action {
   display: flex;
   width: 100%;
@@ -121,4 +143,34 @@
 
 .room-type-share__invite .invite-panel__permissions {
   margin-top: .9rem;
+}
+
+.room-type-share__share {
+  width: 100%;
+  min-height: 2.8rem;
+  margin-top: .8rem;
+  padding: .65rem .9rem;
+  border: 1px solid var(--share-border);
+  border-radius: .6rem;
+  background: #343842;
+  color: var(--share-ink);
+  font: inherit;
+  font-size: .92rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.room-type-share__share:hover:not(:disabled) {
+  background: #414754;
+}
+
+.room-type-share__share:disabled {
+  cursor: progress;
+  opacity: .7;
+}
+
+.room-type-share__status {
+  margin: .6rem 0 0;
+  color: var(--share-muted);
+  font-size: .85rem;
 }

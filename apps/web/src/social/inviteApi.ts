@@ -12,7 +12,7 @@ type InviteDetails = {
   guestId: string
 }
 
-type CreatedInvite = {
+export type CreatedInvite = {
   inviteToken: string
   url: string
   qrPngUrl: string
