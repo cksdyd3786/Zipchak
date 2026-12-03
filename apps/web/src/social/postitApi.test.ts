@@ -14,18 +14,18 @@ const review: ProposalReview = { previewLayout: layout, analysis: { score: 89 },
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('writes the note with the invite token and uses the server-issued ID', async () => {
-  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...draft, postitId: 'pin_saved' }, { status: 201 }))
+it.each(['yellow', 'pink', 'blue', 'green', 'purple'] as const)('writes a %s note with the invite token and preserves its color', async (color) => {
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...draft, color, postitId: 'pin_saved' }, { status: 201 }))
   vi.stubGlobal('fetch', fetchMock)
 
-  const result = await createPostit({ apiUrl: owner.apiUrl, role: 'guest', permission: 'postit', inviteToken: 'guest-token' }, layout.layoutId, draft)
+  const result = await createPostit({ apiUrl: owner.apiUrl, role: 'guest', permission: 'postit', inviteToken: 'guest-token' }, layout.layoutId, { ...draft, color })
 
   const [url, request] = fetchMock.mock.calls[0]
   expect(url).toBe('http://test.local/layouts/lay_test/postits')
   expect(request?.method).toBe('POST')
   expect(new Headers(request?.headers).get('X-Invite-Token')).toBe('guest-token')
-  expect(JSON.parse(String(request?.body))).toEqual(draft)
-  expect(result.postitId).toBe('pin_saved')
+  expect(JSON.parse(String(request?.body))).toEqual({ ...draft, color })
+  expect(result).toMatchObject({ postitId: 'pin_saved', color })
 })
 
 it('reviews without writing and applies only with the version that was inspected', async () => {
