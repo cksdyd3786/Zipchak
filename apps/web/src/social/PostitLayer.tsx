@@ -1,7 +1,7 @@
 import { VisitPresence, type VisitConnection } from './VisitPresence'
 import { Html } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { CanvasTexture, DoubleSide, Quaternion, SRGBColorSpace, Vector3, type MeshBasicMaterial } from 'three'
 import { degToRad, mmToM, mToMm } from '../lib/units'
 import { Furniture } from '../scene/Furniture'
@@ -182,11 +182,12 @@ function PostitPaperMaterial({ text, paperColor }: { text?: string; paperColor: 
   return <meshBasicMaterial ref={materialRef} side={DoubleSide} />
 }
 
-function PostitMarker({ anchor, text, type, color = 'yellow', previewing, onTogglePreview }: PreviewControls & {
+function PostitMarker({ anchor, text, type, color = 'yellow', portal, previewing, onTogglePreview }: PreviewControls & {
   anchor: PostitAnchor
   text?: string
   type?: NoteType
   color?: PostitColor
+  portal?: RefObject<HTMLDivElement | null>
 }) {
   const [hovered, setHovered] = useState(false)
   const [pinned, setPinned] = useState(false)
@@ -247,11 +248,13 @@ function PostitMarker({ anchor, text, type, color = 'yellow', previewing, onTogg
         <PostitPaperMaterial text={text} paperColor={paperColor} />
       </mesh>
       {saved && (
+        // Html accepts a null portal ref at runtime, despite its declaration.
         <Html
           position={position.clone().addScaledVector(normal, 0.006)}
           center
+          portal={portal as RefObject<HTMLElement> | undefined}
           zIndexRange={[16777300, 16777290]}
-          style={{ pointerEvents: expanded ? 'auto' : 'none' }}
+          style={{ pointerEvents: 'none' }}
         >
           <div
             className="postit-popover"
@@ -269,7 +272,8 @@ function PostitMarker({ anchor, text, type, color = 'yellow', previewing, onTogg
               aria-expanded={expanded}
               aria-controls={expanded ? contentId : undefined}
               onClick={() => setPinned(true)}
-              className="postit-popover__keyboard-trigger"
+              onPointerEnter={(event) => { if (event.pointerType === 'mouse') showHover() }}
+              className="postit-popover__trigger"
             />
               {expanded && (
                 <div className="postit-popover__offset">
@@ -415,6 +419,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
   const [serverBusy, setServerBusy] = useState(false)
   const [review, setReview] = useState<ProposalReview>()
   const pendingRequest = useRef(false)
+  const popoverPortal = useRef<HTMLDivElement>(null)
   const mayWrite = !session || session.role === 'owner' || session.permission === 'postit'
   const trimmedText = text.trim()
   const characterCount = Array.from(trimmedText).length
@@ -655,6 +660,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
         </section>
         <section className="postit-view" aria-label="3D 방">
           <div className="postit-view__canvas">
+            <div ref={popoverPortal} className="postit-view__popovers" />
             <RoomScene
               room={room}
               layout={layout}
@@ -690,6 +696,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
                           text={note.text}
                           type={note.type}
                           color={note.color}
+                          portal={popoverPortal}
                           previewing={previewNoteId === note.id}
                           onTogglePreview={note.proposal && (!session || session.role === 'owner')
                             ? () => toggleProposal(note)
@@ -704,7 +711,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
                     || (anchor.targetType === 'wall' && room.walls.some((wall) => wall.id === anchor.targetId))
                     || (anchor.targetType === 'opening' && room.openings.some((opening) => opening.id === anchor.targetId))
                   ).map((note) => (
-                    <PostitMarker key={note.id} anchor={note.anchor} text={note.text} type={note.type} color={note.color} />
+                    <PostitMarker key={note.id} anchor={note.anchor} text={note.text} type={note.type} color={note.color} portal={popoverPortal} />
                   ))}
                   {anchor?.targetType === 'wall' && <PostitMarker anchor={anchor} color={noteColor} />}
                   {destination && !positionBlocked && (
