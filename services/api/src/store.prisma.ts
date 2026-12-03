@@ -2,11 +2,10 @@
 //
 // - RoomData·FurnitureLayout 은 data(JSONB)에 통째로 넣는다. 돌려줄 때도 data 를 그대로 쓴다 (컬럼은 조회·조건용).
 // - 포스트잇(M5-2)은 layouts.data.postits[] 안에 둔다.
-// - updateLayout·appendPostit 은 UPDATE 한 문장으로 끝낸다 (읽고-쓰기 사이에 끼어들 틈이 없게):
-//   · updateLayout: WHERE version = expectedVersion. 동시에 두 요청이 오면 Postgres 가 행 잠금으로 줄 세우고,
-//     뒤 요청은 바뀐 행으로 WHERE 를 다시 보므로 0행 → 409. postits 는 그 순간 DB 에 있는 값을 그대로 둔다.
-//   · appendPostit: postits 배열에 jsonb 로 이어 붙인다 → 동시에 붙여도 둘 다 남는다. version 은 그대로.
+// - updateLayout 은 행 잠금으로 포스트잇 추가와 순서를 정한다. 최신 포스트잇을 보존하고 삭제된 가구의 앵커만 이동한다.
+// - appendPostit 은 UPDATE 한 문장으로 postits 배열에 이어 붙인다. version 은 그대로다.
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { preservePostitAnchors } from "./postitAnchors.js";
 import type { Invite, Store } from "./store.js";
 import type { FurnitureLayout, Postit, RoomData } from "./types.js";
 
@@ -81,28 +80,33 @@ export class PrismaStore implements Store {
   }
 
   async updateLayout(layout: FurnitureLayout, expectedVersion: number) {
-    const rows = await this.prisma.$queryRaw<{ data: Prisma.JsonValue }[]>`
-      UPDATE "layouts"
-      SET "data" = jsonb_set(${JSON.stringify(layout)}::jsonb, '{postits}', COALESCE("data" -> 'postits', '[]'::jsonb)),
-          "version" = ${layout.version},
-          "updated_at" = ${layout.updatedAt}::timestamptz AT TIME ZONE 'UTC'
-      WHERE "layout_id" = ${layout.layoutId} AND "version" = ${expectedVersion}
-      RETURNING "data"`;
-    if (rows.length) return { layout: asLayout(rows[0].data) };
+    return this.prisma.$transaction(async (tx) => {
+      const [row] = await tx.$queryRaw<{ data: Prisma.JsonValue; version: number }[]>`
+        SELECT "data", "version" FROM "layouts"
+        WHERE "layout_id" = ${layout.layoutId}
+        FOR UPDATE`;
+      if (!row) throw new Error(`없는 배치안: ${layout.layoutId}`);
+      if (row.version !== expectedVersion) return { conflict: row.version };
 
-    const current = await this.prisma.layout.findUnique({ where: { layoutId: layout.layoutId }, select: { version: true } });
-    if (!current) throw new Error(`없는 배치안: ${layout.layoutId}`);
-    return { conflict: current.version };
+      const next = { ...layout, postits: preservePostitAnchors(asLayout(row.data), layout) };
+      const updated = await tx.layout.update({
+        where: { layoutId: layout.layoutId },
+        data: { data: json(next), version: next.version, updatedAt: new Date(next.updatedAt) },
+        select: { data: true },
+      });
+      return { layout: asLayout(updated.data) };
+    });
   }
 
-  async appendPostit(layoutId: string, postit: Postit, updatedAt: string) {
+  async appendPostit(layoutId: string, postit: Postit, updatedAt: string, expectedVersion?: number) {
+    const version = expectedVersion ?? null;
     const rows = await this.prisma.$queryRaw<{ data: Prisma.JsonValue }[]>`
       UPDATE "layouts"
       SET "data" = jsonb_set(
             jsonb_set("data", '{postits}', COALESCE("data" -> 'postits', '[]'::jsonb) || jsonb_build_array(${JSON.stringify(postit)}::jsonb)),
             '{updatedAt}', to_jsonb(${updatedAt}::text)),
           "updated_at" = ${updatedAt}::timestamptz AT TIME ZONE 'UTC'
-      WHERE "layout_id" = ${layoutId}
+      WHERE "layout_id" = ${layoutId} AND (${version}::integer IS NULL OR "version" = ${version}::integer)
       RETURNING "data"`;
     return rows.length ? asLayout(rows[0].data) : undefined;
   }

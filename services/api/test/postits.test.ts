@@ -240,6 +240,52 @@ describeStores("M5-2 포스트잇", (kind) => {
       expect(put.body.postits.map((p: Postit) => p.postitId)).toEqual([added.body.postitId]);
     });
 
+    it("삭제된 가구의 포스트잇만 마지막 월드 좌표의 바닥으로 옮겨 저장한다", async () => {
+      const { layoutId } = await setupRoom();
+      const before = await getLayout(layoutId);
+      const furnitureId = "inst_desk_rec_01";
+      const furnitureAnchor = {
+        targetType: "furniture", targetId: null, furnitureInstanceId: furnitureId,
+        point: { x: 120, y: 600, z: 50 }, normal: { x: 0, y: 0, z: 1 },
+      };
+      const wall = await call("POST", `/layouts/${layoutId}/postits`, { token: "alice", body: guestbook });
+      const attached = await call("POST", `/layouts/${layoutId}/postits`, {
+        token: "alice", body: { ...guestbook, color: "purple", anchor: furnitureAnchor },
+      });
+      expect(attached.status).toBe(201);
+      const saved = await call("PUT", `/layouts/${layoutId}`, {
+        token: "alice",
+        body: { ...before, placements: before.placements.map((p) => p.instanceId === furnitureId
+          ? { ...p, position: { x: 1000, z: 1900 }, rotationDeg: 90 } : p) },
+      });
+      expect(saved.status).toBe(200);
+      expect(saved.body.postits).toEqual([wall.body, attached.body]);
+
+      let concurrent: Postit | undefined;
+      store.beforeUpdate = async () => {
+        const response = await call("POST", `/layouts/${layoutId}/postits`, {
+          token: "alice", body: { ...guestbook, color: "blue", anchor: furnitureAnchor },
+        });
+        expect(response.status).toBe(201);
+        concurrent = response.body;
+      };
+      const removed = await call("PUT", `/layouts/${layoutId}`, {
+        token: "alice",
+        body: { ...saved.body, placements: before.placements.filter((p) => p.instanceId !== furnitureId) },
+      });
+      expect(removed.status).toBe(200);
+      expect(concurrent).toBeDefined();
+      const floor = {
+        targetType: "floor", targetId: null, furnitureInstanceId: null,
+        point: { x: 1050, y: 0, z: 1780 }, normal: { x: 0, y: 1, z: 0 },
+      };
+      expect(removed.body.postits).toEqual([
+        wall.body, { ...attached.body, anchor: floor }, { ...concurrent, anchor: floor },
+      ]);
+      expect((await getLayout(layoutId)).postits).toEqual(removed.body.postits);
+      expect(await store.appendPostit(layoutId, attached.body, new Date().toISOString(), saved.body.version)).toBeUndefined();
+    });
+
     it("PUT 이 읽은 뒤 쓰기 전에 붙은 포스트잇도 사라지지 않는다", async () => {
       const { layoutId } = await setupRoom();
       const before = await getLayout(layoutId);

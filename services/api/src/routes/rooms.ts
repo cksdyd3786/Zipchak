@@ -171,7 +171,7 @@ export function roomsRouter(store: Store, events: EventStore = new MemoryEventSt
       const next: FurnitureLayout = {
         ...body,
         version: current.version + 1,
-        // 포스트잇은 POST /layouts/:id/postits(M5-2)로만 바뀐다 — 주인이 옛 화면에서 저장해도 손님 포스트잇이 지워지지 않게
+        // 저장소가 최신 포스트잇을 보존하고 삭제된 가구의 앵커를 옮긴다.
         postits: current.postits,
         createdAt: current.createdAt,
         updatedAt: nowIso(),
