@@ -198,8 +198,17 @@ async function savePostit(store: Store, layout: FurnitureLayout, postit: Postit)
       });
     }
   }
-  const saved = await store.appendPostit(layout.layoutId, postit, nowIso());
-  if (!saved) throw layoutNotFound(layout.layoutId);
+  const anchoredToFurniture = postit.anchor.targetType === "furniture";
+  if (anchoredToFurniture && !layout.placements.some((p) => p.instanceId === postit.anchor.furnitureInstanceId)) {
+    throw new AppError("VALIDATION_FAILED", 400, "포스트잇을 붙일 가구가 배치안에 없습니다");
+  }
+  const expectedVersion = anchoredToFurniture || postit.type === "proposal" ? layout.version : undefined;
+  const saved = await store.appendPostit(layout.layoutId, postit, nowIso(), expectedVersion);
+  if (!saved) {
+    const latest = await store.getLayout(layout.layoutId);
+    if (!latest) throw layoutNotFound(layout.layoutId);
+    throw new AppError("VERSION_CONFLICT", 409, "배치안이 바뀌었습니다. 새로고침 후 다시 붙여 주세요.", { serverVersion: latest.version });
+  }
   return postit;
 }
 
