@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Html } from '@react-three/drei'
 import { io, type Socket } from 'socket.io-client'
-import type { SavedPostit } from './postitApi'
+import type { PostitDraft, SavedPostit } from './postitApi'
 
 type Visitor = {
   visitorId: string
@@ -10,16 +10,23 @@ type Visitor = {
   yawDeg: number
 }
 
-export type VisitConnection = { layoutId: string; token: string; nickname: string; demo?: boolean }
+export type VisitConnection = { layoutId: string; token: string; nickname: string; demo?: boolean; role?: 'owner' }
+type PostitReply = { postit: SavedPostit } | { error: string }
+export type VisitPostits = {
+  add: (draft: PostitDraft) => Promise<PostitReply> | undefined
+  resolve: (postitId: string) => Promise<PostitReply> | undefined
+  notifySaved: (postitId: string) => void
+}
 
-export function VisitPresence({ connection, children, publishRef, onPostit, syncPostits }: {
+export function VisitPresence({ connection, children, postitsRef, onPostit, syncPostits, onReadOnly }: {
   connection: VisitConnection
   children: ReactNode
-  publishRef?: RefObject<((postitId: string) => void) | null>
+  postitsRef?: RefObject<VisitPostits | null>
+  onReadOnly?: (readOnly: boolean) => void
   onPostit?: (postit: SavedPostit) => void
   syncPostits?: (signal: AbortSignal) => void
 }) {
-  const { layoutId, token, nickname, demo } = connection
+  const { layoutId, token, nickname, demo, role } = connection
   const socketRef = useRef<Socket | null>(null)
   const lastSent = useRef(-Infinity)
   const [visitors, setVisitors] = useState<Record<string, Visitor>>({})
@@ -40,9 +47,10 @@ export function VisitPresence({ connection, children, publishRef, onPostit, sync
     socket.on('connect', async () => {
       const connectionId = socket.id
       try {
-        const result = await socket.timeout(3000).emitWithAck('room:join', { layoutId, token, displayName: nickname, demo })
+        const result = await socket.timeout(3000).emitWithAck('room:join', { layoutId, token, displayName: nickname, demo, role })
         if (result.layoutId === layoutId && socket.connected && socket.id === connectionId) {
           socketRef.current = socket
+          onReadOnly?.(Boolean(result.readOnly))
           refreshPostits()
         }
       } catch {
@@ -50,8 +58,19 @@ export function VisitPresence({ connection, children, publishRef, onPostit, sync
       }
     })
     socket.io.on('reconnect_failed', refreshPostits)
-    if (onPostit) socket.on('postit:added', onPostit)
-    if (publishRef) publishRef.current = (postitId) => socketRef.current?.emit('postit:saved', postitId)
+    if (onPostit) {
+      socket.on('postit:added', onPostit)
+      socket.on('postit:resolved', onPostit)
+    }
+    socket.on('room:access', ({ readOnly }: { readOnly: boolean }) => onReadOnly?.(readOnly))
+    socket.on('room:state', ({ visitors }: { visitors: Visitor[] }) => {
+      setVisitors(Object.fromEntries(visitors.map((visitor) => [visitor.visitorId, visitor])))
+    })
+    if (postitsRef) postitsRef.current = {
+      add: (draft) => socketRef.current?.timeout(8500).emitWithAck('postit:add', draft),
+      resolve: (postitId) => socketRef.current?.timeout(4500).emitWithAck('postit:resolve', { postitId }),
+      notifySaved: (postitId) => socketRef.current?.emit('postit:saved', postitId),
+    }
     socket.on('presence:broadcast', (visitor: Visitor) => {
       setVisitors((current) => ({ ...current, [visitor.visitorId]: visitor }))
     })
@@ -68,12 +87,12 @@ export function VisitPresence({ connection, children, publishRef, onPostit, sync
     })
     return () => {
       socketRef.current = null
-      if (publishRef) publishRef.current = null
+      if (postitsRef) postitsRef.current = null
       socket.io.off('reconnect_failed', refreshPostits)
       syncRequest?.abort()
       socket.disconnect()
     }
-  }, [layoutId, token, nickname, demo, publishRef, onPostit, syncPostits])
+  }, [layoutId, token, nickname, demo, role, postitsRef, onPostit, onReadOnly, syncPostits])
 
   return (
     <>

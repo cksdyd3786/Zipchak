@@ -1,4 +1,4 @@
-import { VisitPresence, type VisitConnection } from './VisitPresence'
+import { VisitPresence, type VisitConnection, type VisitPostits } from './VisitPresence'
 import { Html } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
@@ -22,6 +22,7 @@ type RoomNote = {
   text: string
   color: PostitColor
   proposal?: PlacementProposal
+  resolved?: boolean
 }
 
 type StoredRoomNote = Omit<RoomNote, 'id' | 'type' | 'color'> & { id: number; type?: NoteType; color?: PostitColor }
@@ -80,7 +81,7 @@ function readNotes(storageKey: string): RoomNote[] {
 }
 
 function fromSavedPostit(note: SavedPostit): RoomNote {
-  return { id: note.postitId, type: note.type, text: note.text, color: normalizeNoteColor(note.color), anchor: note.anchor, proposal: note.resolved ? undefined : note.proposal ?? undefined }
+  return { id: note.postitId, type: note.type, text: note.text, color: normalizeNoteColor(note.color), anchor: note.anchor, resolved: note.resolved, proposal: note.resolved ? undefined : note.proposal ?? undefined }
 }
 
 type SurfaceProps = {
@@ -391,10 +392,17 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
     return () => window.removeEventListener('storage', syncNotes)
   }, [session, storageKey])
 
-  const publishPostit = useRef<((postitId: string) => void) | null>(null)
+  const postitsRef = useRef<VisitPostits>(null)
+  const [visitReadOnly, setVisitReadOnly] = useState(false)
   const receivePostit = useCallback((note: SavedPostit) => {
-    setNotes((current) => current.some((item) => item.id === note.postitId)
-      ? current : [...current, fromSavedPostit(note)])
+    setNotes((current) => {
+      const existing = current.find((item) => item.id === note.postitId)
+      if (!existing) return [...current, fromSavedPostit(note)]
+      if (note.resolved && !existing.resolved) {
+        return current.map((item) => item === existing ? fromSavedPostit(note) : item)
+      }
+      return current
+    })
   }, [])
 
   const visitLayoutId = visit?.layoutId
@@ -405,7 +413,11 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
       setNotes((current) => {
         // Keep notes delivered while the REST request was in flight.
         const merged = new Map(current.map((note) => [note.id, note]))
-        for (const postit of postits) merged.set(postit.postitId, fromSavedPostit(postit))
+        for (const postit of postits) {
+          const existing = merged.get(postit.postitId)
+          // A resolve event can arrive after the server took this REST snapshot.
+          if (!existing?.resolved || postit.resolved) merged.set(postit.postitId, fromSavedPostit(postit))
+        }
         return [...merged.values()]
       })
     }).catch(() => {
@@ -420,7 +432,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
   const [review, setReview] = useState<ProposalReview>()
   const pendingRequest = useRef(false)
   const popoverPortal = useRef<HTMLDivElement>(null)
-  const mayWrite = !session || session.role === 'owner' || session.permission === 'postit'
+  const mayWrite = !visitReadOnly && (!session || session.role === 'owner' || session.permission === 'postit')
   const trimmedText = text.trim()
   const characterCount = Array.from(trimmedText).length
   const isProposal = noteType === 'proposal'
@@ -501,11 +513,18 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
         return
       }
       await runRequest('포스트잇을 저장하지 못했어요. 다시 시도해 주세요.', async () => {
-        const note = await createPostit(session, layout.layoutId, {
-          type: noteType, anchor, text: trimmedText, color: noteColor, proposal: draftProposal,
-        })
-        receivePostit(note)
-        publishPostit.current?.(note.postitId)
+        const draft = { type: noteType, anchor, text: trimmedText, color: noteColor, proposal: draftProposal }
+        const result = await postitsRef.current?.add(draft)
+        if (result && 'postit' in result) {
+          receivePostit(result.postit)
+        } else if (!result || result.error === 'REST_REQUIRED') {
+          const note = await createPostit(session, layout.layoutId, draft)
+          receivePostit(note)
+          postitsRef.current?.notifySaved(note.postitId)
+        } else {
+          if (result.error === 'ROOM_FULL') setVisitReadOnly(true)
+          throw new Error(result.error)
+        }
         closeEditor()
       })
       return
@@ -577,6 +596,20 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
     })
   }
 
+  function resolveNote(note: RoomNote) {
+    if (session?.role !== 'owner' || typeof note.id !== 'string') return
+    const postitId = note.id
+    void runRequest('포스트잇을 해결 처리하지 못했어요. 실시간 서버 연결을 확인해 주세요.', async () => {
+      const result = await postitsRef.current?.resolve(postitId)
+      if (!result || 'error' in result) throw new Error('Resolve failed')
+      receivePostit(result.postit)
+      if (previewNoteId === postitId) {
+        setPreviewNoteId(undefined)
+        setReview(undefined)
+      }
+    })
+  }
+
   return (
     <main className="postit-page">
       <div className="postit-workspace">
@@ -586,6 +619,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
             <p>{room.name}</p>
             <p>{mayWrite ? '벽이나 가구에 방명록을 남겨보세요. 가구를 누르면 배치도 제안할 수 있어요.' : '방과 포스트잇을 둘러볼 수 있어요.'}</p>
           </header>
+          {visitReadOnly && <p role="status">방이 가득 차서 읽기 전용으로 입장했어요.</p>}
           {storageError && <p className="postit-page__warning" role="status">브라우저에 저장하지 못했어요. 새로고침하면 이 메모가 사라질 수 있어요.</p>}
           {serverError && <p className="postit-page__warning" role="alert">{serverError}</p>}
           {serverBusy && <p role="status">서버 응답을 기다리고 있어요…</p>}
@@ -596,6 +630,10 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
                 {notes.map((note) => (
                   <li key={note.id}>
                     <p>{note.text}</p>
+                    {note.resolved && <small>해결됨</small>}
+                    {session.role === 'owner' && visit && !note.resolved && (
+                      <button type="button" disabled={serverBusy} onClick={() => resolveNote(note)}>해결 처리</button>
+                    )}
                     {session.role === 'owner' && note.proposal && (
                       <button type="button" disabled={serverBusy} onClick={() => toggleProposal(note)}>
                         {previewNoteId === note.id ? '미리보기 끄기' : '배치 제안 검사'}
@@ -616,8 +654,8 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
               <button className="postit-editor__primary" type="button" disabled={serverBusy} onClick={saveProposal}>제안 적용</button>
             </section>
           )}
-          {anchor && <h2>새 포스트잇</h2>}
-          {anchor ? (
+          {anchor && mayWrite && <h2>새 포스트잇</h2>}
+          {anchor && mayWrite ? (
             <form onSubmit={saveNote}>
               <label htmlFor="postit-type">메모 유형</label>
               <select id="postit-type" value={noteType} disabled={serverBusy} onChange={(event) => {
@@ -675,7 +713,7 @@ function RoomPostits({ room, layout: initialLayout, storageKey, session, visit }
                     {surface}
                   </group>
                 )
-                return visit ? <VisitPresence connection={visit} publishRef={publishPostit} onPostit={receivePostit} syncPostits={session ? syncPostits : undefined}>{floor}</VisitPresence> : floor
+                return visit ? <VisitPresence connection={visit} postitsRef={postitsRef} onPostit={receivePostit} onReadOnly={setVisitReadOnly} syncPostits={session ? syncPostits : undefined}>{floor}</VisitPresence> : floor
               }}
               furniture={
                 <>
