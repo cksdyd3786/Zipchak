@@ -33,6 +33,8 @@ export interface Store {
    */
   appendPostit(layoutId: string, postit: Postit, updatedAt: string, expectedVersion?: number): Promise<FurnitureLayout | undefined>;
 
+  resolvePostit(layoutId: string, postitId: string, updatedAt: string): Promise<Postit | undefined>;
+
   createInvite(invite: Invite): Promise<Invite>;
   /** 만료 여부는 보지 않는다 — 판단은 호출하는 쪽(410) */
   getInvite(inviteToken: string): Promise<Invite | undefined>;
@@ -86,6 +88,19 @@ export class MemoryStore implements Store {
     const next = { ...current, postits: [...current.postits, structuredClone(postit)], updatedAt };
     this.layouts.set(layoutId, next);
     return structuredClone(next);
+  }
+
+  async resolvePostit(layoutId: string, postitId: string, updatedAt: string) {
+    const current = this.layouts.get(layoutId);
+    const postit = current?.postits.find((item) => item.postitId === postitId);
+    if (!current || !postit) return undefined;
+    const resolved = { ...postit, resolved: true };
+    this.layouts.set(layoutId, {
+      ...current,
+      postits: current.postits.map((item) => item.postitId === postitId ? resolved : item),
+      updatedAt,
+    });
+    return structuredClone(resolved);
   }
 
   async createInvite(invite: Invite) {
