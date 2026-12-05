@@ -1,0 +1,12 @@
+# services/api/Dockerfile 전용 (BuildKit 은 <Dockerfile>.dockerignore 를 컨텍스트=저장소 루트에 적용한다).
+# Dockerfile 이 필요한 경로만 COPY 하지만, 비밀·큰 폴더는 컨텍스트로 보내지도 않는다.
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules
+**/dist
+**/.git
+apps
+services/engine
+services/realtime
+**/*.log
