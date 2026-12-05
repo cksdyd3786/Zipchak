@@ -60,6 +60,34 @@ npm run db:migrate     # prisma migrate dev (prisma generate 는 npm install 의
 | `ALLOW_DEMO_AUTH` | production `false`, 그 밖 `true` | JWT 가 아닌 Bearer(`demo` 등)를 예전 임시 규칙으로 받아 줄지 |
 | `ADMIN_EMAILS` | (없음 → 아무도 못 봄) | `GET /admin/funnel`을 볼 수 있는 이메일, 쉼표 구분·대소문자 무시 (M0-3) |
 
+### 프로덕션 배포 (Render + Neon)
+
+이미지는 `services/api/Dockerfile` (멀티스테이지: 빌드 → 실행, `NODE_ENV=production`, `prisma generate` 포함). **빌드 컨텍스트는 저장소 루트**다 — 서버가 `packages/schema`(스키마·템플릿·카탈로그)를 읽기 때문.
+컨테이너가 시작하면 `scripts/start.mjs`가 `DATABASE_URL`이 있을 때 `prisma migrate deploy`(DIRECT_URL 사용)를 하고 서버를 띄운다. 마이그레이션이 실패하면 서버를 띄우지 않는다. **시드는 자동으로 돌리지 않는다.**
+
+```bash
+# 로컬 확인 (저장소 루트에서)
+docker build -f services/api/Dockerfile -t zipchak-api .
+docker run --rm -p 4000:4000 -e JWT_SECRET=<임의 값> zipchak-api                  # DB 없이 (메모리)
+cd services/api && npm run db:up && cd ../..                                          # 로컬 Postgres (docker-compose)
+docker run --rm -p 4000:4000 -e JWT_SECRET=<임의 값> \
+  -e DATABASE_URL=postgresql://zipchak:zipchak@host.docker.internal:5432/zipchak zipchak-api
+curl localhost:4000/health && curl localhost:4000/templates
+```
+
+Render 웹 서비스 설정: Runtime **Docker**, Root Directory 비움(저장소 루트), Dockerfile Path `services/api/Dockerfile`, Health Check Path `/health`, Branch `dev`(12/11 코드 동결 뒤 `main`으로 바꾼다).
+환경변수는 `.env.example`의 `[PROD]` 항목을 Render 대시보드 Environment 에만 넣는다 (`PORT`는 Render 가 넣는다).
+
+**카탈로그 시드 (배포 후 한 번, 카탈로그 fixture 가 바뀔 때마다):** Render 무료 플랜은 셸이 없으니 내 PC에서 프로덕션 DB 로 돌린다. 주소는 셸 환경변수로만 주고 파일·커밋에 남기지 않는다.
+
+```bash
+cd services/api
+DATABASE_URL='<Neon production pooled 주소>' npm run db:seed
+# 또는 이미지로: docker run --rm -e DATABASE_URL='<주소>' zipchak-api node dist/seed.js
+```
+
+`GET /health`는 프로세스가 떠 있는지만 본다 (`{ ok: true }`, **DB 연결은 확인하지 않는다**). DB 연결은 서버가 시작할 때 확인하고, 실패하면 서버가 뜨지 않는다 (`src/db.ts`). Neon 이 쉬는 중이어도 헬스체크가 실패하지 않게 일부러 얕게 둔다.
+
 ### 퍼널 이벤트 (M0-3)
 
 `events` 테이블 하나(`DATABASE_URL` 없으면 메모리): `id`(`evt_`+ULID) · `type` · `room_id` · `layout_id` · `item_id` · `actor_id` · `meta`(JSONB) · `created_at`. 이름은 `docs/openapi.yaml` `POST /events`의 type enum 이 기준이다.
