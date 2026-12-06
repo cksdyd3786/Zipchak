@@ -151,7 +151,7 @@ paths:
     get:
       tags: [layouts]
       summary: 방의 배치안 목록 (M0-2)
-      description: 주인만. 초대 토큰만 보내면 403.
+      description: 주인만. Bearer 가 없거나 틀리면 401, 초대 토큰만 보내면 403, 남의 방·없는 방은 404.
       operationId: listLayouts
       security:
         - bearerAuth: []
@@ -163,6 +163,7 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/FurnitureLayout" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
     post:
@@ -455,7 +456,7 @@ paths:
               additionalProperties: false
               properties:
                 permission: { type: string, enum: [view, postit] }
-                expiresIn: { type: integer, description: "초. 기본 7일", default: 604800, minimum: 60 }
+                expiresIn: { type: integer, description: "초. 기본 7일, 60초 ~ 100년", default: 604800, minimum: 60, maximum: 3153600000 }
       responses:
         "201":
           description: 초대 생성
@@ -850,11 +851,13 @@ components:
         schemaVersion: { const: "1.0" }
         kind: { enum: [ai_recommendation, user_saved] }
         parentLayoutId: { type: [string, "null"] }
+        createdBy: { type: object, description: "빼면 서버가 주인 { type: user, id, displayName } 으로 채운다" }
         title: { type: string }
         preferences: { type: object }
         roomType: { type: [object, "null"] }
         placements: { type: array, items: { type: object } }
         analysis: { type: [object, "null"] }
+        postits: { type: array, items: { type: object }, description: "빼면 []" }
     PostitCreate:
       description: >-
         포스트잇에서 postitId·createdAt·resolved·author를 뺀 것. author는 토큰에서 서버가 채운다.

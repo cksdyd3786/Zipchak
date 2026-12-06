@@ -26,10 +26,10 @@
 | POST | `/layouts/:layoutId/validate` | M4-2 | 선택 | `FurnitureLayout` → `{ violations, analysis }` (저장 안 함, 경로·본문 layoutId 다르면 400, 엔진 다운 502) |
 | GET | `/layouts/:layoutId` | M0-2·M5-1 | 주인 또는 게스트 | → `FurnitureLayout`. 남의 배치안·초대와 다른 배치안 404, 만료 410 |
 | PUT | `/layouts/:layoutId` | M0-2·M4-2 | 주인 | `FurnitureLayout` → `FurnitureLayout` (version + 1). version 다르면 409, 남의 배치안·게스트 403. `postits`는 본문을 무시하고 서버 값 유지 |
-| POST | `/rooms/:roomId/invites` | M5-1 | 주인 | `{ permission: "view" \| "postit", expiresIn?(초, 60 이상, 기본 7일) }` → 201 `{ inviteToken, url, qrPngUrl, expiresAt }`. layoutId는 방의 최신 배치안으로 고정, 배치안 없으면 404 |
+| POST | `/rooms/:roomId/invites` | M5-1 | 주인 | `{ permission: "view" \| "postit", expiresIn?(초, 60 ~ 100년, 기본 7일) }` → 201 `{ inviteToken, url, qrPngUrl, expiresAt }`. layoutId는 방의 최신 배치안으로 고정, 배치안 없으면 404 |
 | GET | `/invites/:inviteToken` | M5-1 | 없음 | 게스트 입장 → `{ roomId, layoutId, permission, guestId }` (호출할 때마다 새 guestId. 없으면 404, 만료 410) |
 | GET | `/invites/:inviteToken/qr.png` | M5-1 | 없음 | → 초대 url을 담은 PNG (없으면 404, 만료 410) |
-| POST | `/layouts/:layoutId/postits` | M5-2 | 주인 또는 게스트(`permission=postit`) | `PostitCreate` → 201 postit. postitId·createdAt·resolved·author는 서버가 채움, version 불변. 가구 앵커·제안인데 그 사이 version이 바뀌면 409 |
+| POST | `/layouts/:layoutId/postits` | M5-2 | 주인 또는 게스트(`permission=postit`) | `PostitCreate` → 201 postit. postitId·createdAt·resolved·author는 서버가 채움, version 불변. view 초대·다른 배치안 초대·남의 배치안 403. 가구 앵커·제안인데 그 사이 version이 바뀌면 409 |
 | POST | `/layouts/:layoutId/postits/:postitId/preview` | M5-2 | 주인 | → `{ previewLayout, violations, analysis }` (저장 안 함, proposal 아니면 400, 엔진 다운 502) |
 | POST | `/events` | M0-3 | 선택(주인·게스트·익명) | `{ type, roomId?, layoutId?, itemId?, meta? }` → 202. 토큰이 틀려도 익명으로 기록 |
 | GET | `/admin/funnel?from=&to=` | M0-3 | 주인(JWT, `ADMIN_EMAILS`) | → `{ from, to, steps: { step, type, rooms, roomsWithEvent, conversion }[] }`. 데모 Bearer·관리자 아님 403 |
@@ -64,15 +64,15 @@ C→S 이벤트는 마지막 인자로 ack 콜백(`reply`)을 받을 수 있다.
 
 | 방향 | 이벤트 | 페이로드 |
 | --- | --- | --- |
-| C→S | `room:join` | `{ layoutId, token, displayName?, role?: "owner" }`. `role: "owner"`면 token = JWT(API로 주인 확인), 아니면 token = inviteToken. ack → `{ layoutId, readOnly }` 또는 `{ error: "FORBIDDEN" }` |
-| S→C | `room:state` | `{ layout, visitors[] }` |
-| S→C | `room:access` | `{ readOnly }` — 주인 빼고 10명을 넘으면 읽기 전용 |
+| C→S | `room:join` | `{ layoutId, token, displayName?(40자), role?: "owner", demo? }`. `role: "owner"`면 token = JWT(API로 주인 확인), 아니면 token = inviteToken. ack → `{ layoutId, readOnly }` 또는 `{ error: "FORBIDDEN" }`. `demo: true` + token `"test"`는 `REALTIME_ALLOW_DEMO=1`일 때만 (저장 불가, 룸 `demo:<layoutId>`) |
+| S→C | `room:state` | `{ layout, visitors[] }` (demo 입장이면 layout = null) |
+| S→C | `room:access` | `{ readOnly }` — 주인 빼고 10명을 넘으면 읽기 전용 (주인은 항상 쓰기 가능) |
 | C→S | `presence:update` | `{ position{x,y,z}, yawDeg }` (서버가 10Hz로 스로틀, 읽기 전용이면 무시) |
 | S→C | `presence:broadcast` | `{ visitorId, displayName, position, yawDeg }` |
 | S→C | `presence:left` | `visitorId` (소켓 id) |
-| C→S | `postit:add` | postit 초안 (주인 또는 `permission=postit` 게스트) → API `POST /internal/postits` 저장 후 `postit:added` 브로드캐스트. ack → `{ postit }` 또는 `{ error }` |
+| C→S | `postit:add` | postit 초안 (주인 또는 `permission=postit` 게스트) → API `POST /internal/postits` 저장 후 `postit:added` 브로드캐스트. ack → `{ postit }` 또는 `{ error }`. 앞 저장이 끝나기 전에 또 보내면 `SAVE_FAILED` |
 | C→S | `postit:saved` | `postitId` — REST로 이미 저장한 포스트잇을 다른 방문자에게 `postit:added`로 알린다 (쓰기 없음) |
 | S→C | `postit:added` | postit |
-| C→S | `postit:resolve` | `{ postitId }` (주인만) → API `POST /internal/layouts/:layoutId/postits/:postitId/resolve`(주인 JWT 같이 전달) 후 `postit:resolved` 브로드캐스트 |
+| C→S | `postit:resolve` | `{ postitId }` (주인만) → API `POST /internal/layouts/:layoutId/postits/:postitId/resolve`(주인 JWT 같이 전달) 후 `postit:resolved` 브로드캐스트. ack → `{ postit }` 또는 `{ error }` (내부 토큰이 없으면 `SAVE_FAILED`) |
 | S→C | `postit:resolved` | postit (resolved = true) |
-| S→C | `error` | `{ code: "FORBIDDEN" \| "ROOM_FULL" \| "SAVE_FAILED" \| "REST_REQUIRED", message }` (만료된 초대도 `FORBIDDEN`. `REST_REQUIRED` = 실시간 서버에 내부 토큰이 없으니 REST로 저장) |
+| S→C | `error` | `{ code: "FORBIDDEN" \| "ROOM_FULL" \| "SAVE_FAILED" \| "REST_REQUIRED", message }` (만료된 초대도 `FORBIDDEN`. `REST_REQUIRED` = `postit:add`인데 실시간 서버에 내부 토큰이 없으니 REST로 저장한 뒤 `postit:saved`를 보낸다) |
